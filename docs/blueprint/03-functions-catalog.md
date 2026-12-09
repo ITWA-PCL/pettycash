@@ -1,0 +1,41 @@
+# 03 — Functions & Endpoints Catalog (Petty Cash)
+
+## 1. Authentication, SSO & Security Endpoints (`apps/accounts`)
+
+| Endpoint / Symbol | Module | Purpose & Business Rule |
+| :--- | :--- | :--- |
+| `GET/POST /login/` (`login_view`) | `apps/accounts/views.py` | AD / Local login, Bot Defense (3 layers), Break-Glass banner & `idle_timeout` notice, sets session timers, logs `BG-02` on Break-Glass AD login |
+| `GET /api/v1/auth/login-challenge` (`login_challenge_view`) | `apps/accounts/views.py` | Issues HMAC-SHA256 server-signed challenge (`Cache-Control: no-store`) |
+| `POST /api/auth/session/keepalive/` (`session_keepalive_view`) | `apps/accounts/views.py` | Extends `last_activity_at` from warning modal; returns `401` + `X-Session-Expired` if expired |
+| `GET /auth/start/`, `/auth/sso/login/` | `apps/accounts/views.py` | RFC 9700 Seamless SSO Initiation Bounce & PKCE S256 redirect |
+| `GET/POST /auth/sso/callback/`, `/auth/callback/` | `apps/accounts/views.py`, `ciam_sso.py` | Validates state, PKCE verifier, RS256 JWKS, binds `ciam_sub`, checks `is_active`, preserves return target |
+| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.16.0`) |
+| `POST /api/auth/sso/authorize-url/` | `apps/accounts/views.py` | Generates PKCE authorize URL; returns `503` if SSO disabled or Break-Glass active |
+| `POST /api/auth/sso/break-glass-toggle/` | `apps/accounts/views.py` | Admin-only toggle for Break-Glass mode, writes `TransactionLog` & Telegram alert |
+| `GET/POST /api/v1/directory/accounts` (+ `/api/directory/accounts`) | `apps/accounts/views.py` | M2M Directory Inventory & Real DB Provisioning (`X-Management-API-Key` + Origin IP Whitelist) |
+| `PATCH /api/v1/directory/accounts/<username>/status` | `apps/accounts/views.py` | M2M 1-Click Offboarding / Reactivation with protected admin guard & session revocation |
+| `verify_bot_defense`, `create_login_challenge`, `verify_login_challenge` | `apps/accounts/bot_defense.py` | Rate limiter (10 req/60s), Honeypot (`corporate_fax`, `security_honey`), HMAC timing guard (`>= 350ms`, `<= 24h`) |
+| `IdleTimeoutMiddleware`, `PasswordRotationMiddleware`, `SignatureOnboardingMiddleware` | `apps/accounts/middleware.py` | Enforces Dual-Timer Idle/TTL limits, 90-day local password rotation, first-login signature |
+
+## 2. System Settings, Sync, Audit & Blueprint (`apps/core`)
+
+| Endpoint / Symbol | Module | Purpose & Business Rule |
+| :--- | :--- | :--- |
+| `GET/POST /settings/system/` (`system_settings`) | `apps/core/views.py` | Super Admin web settings UI (logs `UPDATE_SYSTEM_SETTINGS` and `CFG-01` for `ciam_*` changes) |
+| `GET/PUT /api/settings/ciam-sso/` (`ciam_settings_api`) | `apps/core/views.py` | Masked secrets GET & dynamic PUT for CIAM, session TTL, idle timeout & warning seconds |
+| `POST /api/settings/ciam-sso/test-connection/` | `apps/core/views.py` | Tests `.well-known/openid-configuration` & JWKS latency from server |
+| `POST /api/settings/ciam-agent/sync-now/` (`ciam_sync_now`) | `apps/core/views.py`, `ciam_agent.py` | Triggers immediate Mode C `FULL_SYNC` against CIAM heartbeat API |
+| `GET /settings/system/blueprint/` (`system_blueprint_view`) | `apps/core/blueprint.py` | Admin-only System Blueprint viewer (TOC, search, Mermaid, Export `.md`, Print/PDF) |
+| `GET /api/v1/system/blueprint` (`system_blueprint_api`) | `apps/core/blueprint.py` | Admin-only JSON API returning `docs/blueprint/*.md` sections + logs `VIEW_SYSTEM_BLUEPRINT` |
+| `GET /api/v1/system/blueprint/export` (`system_blueprint_export_api`) | `apps/core/blueprint.py` | Admin-only `.md` bundle export + logs `EXPORT_SYSTEM_BLUEPRINT` |
+| `record_transaction_log(...)` | `apps/core/audit.py` | ISO 27001 audit log writer; enforces non-empty `ip_address` (`extract_client_ip` or `127.0.0.1 (SYSTEM)`) |
+| `telegram_connection` (`/profile/telegram/*`) | `apps/core/telegram_connection.py` | Async Telegram Start verification & dismissible login reminder banner |
+
+## 3. Petty Cash Claims & Scheduled Commands (`apps/claims` & management commands)
+
+| Component | Module | Purpose |
+| :--- | :--- | :--- |
+| Claim CRUD, Approval, Payment, Clearance, Print, Excel Export | `apps/claims/views.py` | Full petty cash & advance claim lifecycle, PDF/print signoffs, Excel export |
+| `telegram_webhook` (`/telegram/webhook/`) | `apps/claims/views.py` | Handles Telegram inline approval callbacks, `/start`, and `my_chat_member` updates |
+| `auto_confirm_receipts`, `send_daily_pending_reminders`, `cleanup_expired_logs` | `apps/core/management/commands/` | Scheduled background jobs (`127.0.0.1 (SYSTEM)` audit context) |
+| `audit_local_passwords` | `apps/accounts/management/commands/` | Read-only audit of local account `password_changed_at` & session impact |

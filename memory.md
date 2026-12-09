@@ -1,5 +1,20 @@
 # บันทึกโครงการ: Petty Cash
 
+## 9 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.16.0 (Sec1)
+
+- อัปเกรด PettyCash จาก v2.13.0 เป็น **v2.16.0** ครบทั้ง 4 เฟส (เว้นหมวด E In-App AI Copilot):
+  1. เพิ่ม migration `core.0030_ciam_v216_idle_timeout_and_log_ip` (`SystemSettings.ciam_idle_timeout_minutes`, `ciam_idle_warning_seconds`, `TransactionLog.ip_address` + `idx_trans_logs_ip`), บังคับ `ip_address` ใน `record_transaction_log()`, และเติม Log `BG-02` (`fallback_ad_login`) + `CFG-01` (`update_ciam_settings`)
+  2. อัปเกรด Bot Defense Layer 3 เป็น Server-Signed HMAC Challenge (`GET /api/v1/auth/login-challenge`, `create_login_challenge` / `verify_login_challenge`, `client_elapsed_ms` fallback, `Retry-After` on `429`, `X-Challenge-Expired: 1` on expired/invalid, แยก Event `IP_RATE_LIMITED` / `BOT_HONEYPOT_DETECTED` / `BOT_TIMING_VIOLATION`)
+  3. เพิ่ม Dual-Timer `IdleTimeoutMiddleware` + `POST /api/auth/session/keepalive/` + `static/js/idle-timeout.js` + Warning Modal (ไม่รีเซ็ต `last_activity_at` จาก background polling และไม่ชน `page-loading-overlay`), ตั้งค่าได้ใน `SystemSettingsForm`, `/api/settings/ciam-sso/` และ `system_settings.html`
+  4. สร้าง `docs/blueprint/01-architecture.md`–`05-decisions-and-gotchas.md`, `AGENTS.md`, Admin-only System Blueprint APIs (`/api/v1/system/blueprint`, `/api/v1/system/blueprint/export`) + UI (`/settings/system/blueprint/`) พร้อม Audit Logs (`VIEW_SYSTEM_BLUEPRINT`, `EXPORT_SYSTEM_BLUEPRINT`) และปรับ `CIAM_FRAMEWORK_VERSION = "2.16.0"`
+- ผลตรวจในเครื่อง (Windows / SQLite): `manage.py check` (0 issues), `makemigrations --check --dry-run` (`No changes detected`), `manage.py test apps.accounts apps.core -v 2` ผ่าน **221/221 tests** (`403.479s`), และ `apps.accounts apps.core apps.claims` ผ่าน **445/450 tests** (5 errors เป็น Windows temp-file lock / SQLite concurrency lock เดิมใน `apps.claims`)
+
+## 9 ธันวาคม 2026 — ซิงก์ `origin/main` เข้า `Sec1` และตั้งเงื่อนไข `git fetch origin` หลังอ่าน HANDOFF.md
+
+- ตั้งข้อกำหนดบังคับใน `handoff.md`: หลังอ่าน `HANDOFF.md` ทุกครั้ง ต้องรัน `git fetch origin` ก่อนลงมือทำงานทุกครั้ง เพื่อตรวจและซิงก์ `origin/main` เข้า `Sec1` ก่อนเริ่มพัฒนา
+- ดึง `origin/main` (`be706cc`: PR #12, PR #14 Telegram reminder / `LOGIN_SSO` audit / SSO return target / `core.0029_telegram_bot_contact`, PR #13 NGINX 1.30.7) เข้า `Sec1` แล้วที่ merge commit `029fe1b` (แก้ conflict `handoff.md` เรียงลำดับเวลาครบถ้วน)
+- ตรวจ `.venv\Scripts\python.exe manage.py check` ผ่าน (0 issues), `makemigrations --check --dry-run` (`No changes detected`), `requirements.txt` ไม่เปลี่ยน, และรัน `.venv\Scripts\python.exe manage.py migrate` บน `db.sqlite3` ในเครื่องเรียบร้อย (`[X] core.0029_telegram_bot_contact` ครบทั้งหมด)
+
 ## ส่งงาน 20 พฤศจิกายน 2026 — คำสั่งล่าสุดให้ push
 
 - ผู้ใช้อนุญาต push งานที่ค้างทั้ง Telegram reminder, LOGIN_SSO audit และ SSO return target แล้ว ส่งผ่าน process-flow/PR เข้า main ไม่ merge/deploy แทนเจ้าของโครงการ

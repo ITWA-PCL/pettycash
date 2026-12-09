@@ -460,3 +460,28 @@ html.dark-mode .attachment-preview-content { background:#102137; }
 .dark-mode .navigation-status{background:#172d49;border-color:#35516f;color:#d4e7ff}
 @keyframes navigation-progress{from{transform:translateX(-110%)}to{transform:translateX(390%)}}
 @media(prefers-reduced-motion:reduce){.navigation-progress::after{animation:none;width:75%}}
+
+/* Idle Timeout Dialog & System Blueprint Viewer (v2.16.0) */
+.idle-timeout-body { padding: 1.35rem; }
+.idle-timeout-body h2 { margin: 0 0 .5rem; color: var(--blue-900); font-size: 1.05rem; }
+.idle-timeout-body p { margin: 0; color: var(--slate-600); line-height: 1.6; }
+.idle-timeout-body strong { color: #d97706; font-size: 1.15rem; }
+.idle-timeout-actions { display: flex; justify-content: flex-end; gap: .7rem; margin-top: 1.3rem; flex-wrap: wrap; }
+html.dark-mode .idle-timeout-dialog { background: #14243a; color: var(--slate-900); border: 1px solid #2a405c; }
+html.dark-mode .idle-timeout-body strong { color: #fbbf24; }
+.blueprint-shell { display: grid; gap: 1.25rem; }
+.blueprint-toolbar { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.blueprint-search { flex: 1 1 260px; max-width: 420px; }
+.blueprint-toc { display: flex; gap: .5rem; flex-wrap: wrap; }
+.blueprint-toc a { text-decoration: none; }
+.blueprint-section-meta { display: flex; gap: .75rem; flex-wrap: wrap; font-size: .8rem; color: var(--slate-600); margin-bottom: .75rem; }
+.blueprint-markdown h1, .blueprint-markdown h2, .blueprint-markdown h3 { color: var(--blue-900); margin-top: 1.15rem; margin-bottom: .5rem; }
+.blueprint-markdown table { width: 100%; border-collapse: collapse; margin: .75rem 0; font-size: .88rem; display: block; overflow-x: auto; }
+.blueprint-markdown th, .blueprint-markdown td { border: 1px solid var(--slate-200); padding: .5rem .65rem; text-align: left; vertical-align: top; }
+.blueprint-markdown pre { background: #0f172a; color: #e2e8f0; padding: .85rem 1rem; border-radius: 10px; overflow-x: auto; font-size: .82rem; }
+.blueprint-markdown code { background: rgba(148, 163, 184, .18); padding: .1rem .35rem; border-radius: 4px; font-size: .86em; }
+.blueprint-markdown pre code { background: transparent; padding: 0; }
+.blueprint-markdown blockquote { margin: .75rem 0; padding: .6rem .9rem; border-left: 3px solid var(--blue-700); background: var(--blue-100); border-radius: 0 8px 8px 0; }
+.blueprint-markdown .mermaid { background: #fff; border: 1px solid var(--slate-200); border-radius: 10px; padding: .75rem; margin: .75rem 0; overflow-x: auto; }
+html.dark-mode .blueprint-markdown .mermaid { background: #0e1e31; border-color: #2a405c; }
+@media print { .topbar, .page-navigation, .blueprint-toolbar, .blueprint-toc { display: none !important; } .blueprint-section { break-inside: avoid; } }

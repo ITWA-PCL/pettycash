@@ -180,7 +180,7 @@ class CentralIAMIntegrationTests(TestCase):
         data = res.json()
         self.assertIn("sso_enabled", data)
         self.assertIn("break_glass_active", data)
-        self.assertEqual(data["framework_version"], "2.13.0")
+        self.assertEqual(data["framework_version"], "2.16.0")
 
     def test_sso_authorize_url_generation(self):
         from apps.core.system_settings import get_system_settings
@@ -483,10 +483,10 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_FORWARDED_FOR="10.0.0.2, 172.18.0.5",
         )
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.13.0")
+        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.16.0")
         data = res.json()
         self.assertEqual(data["status"], "success")
-        self.assertEqual(data["framework_version"], "2.13.0")
+        self.assertEqual(data["framework_version"], "2.16.0")
         self.assertEqual(data["application_name"], "Petty Cash")
         self.assertGreaterEqual(data["count"], 1)
         self.assertEqual(data["total_accounts"], data["count"])
@@ -531,7 +531,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(ad_res.status_code, 201)
-        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.13.0")
+        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.16.0")
         ad_data = ad_res.json()
         self.assertTrue(ad_data["success"])
         self.assertEqual(ad_data["username"], "somchai.p")
@@ -629,7 +629,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(patch_res.status_code, 200)
-        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.13.0")
+        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.16.0")
         self.assertFalse(patch_res.json()["is_active"])
 
         target.refresh_from_db()
@@ -762,7 +762,7 @@ class ModeCDirectoryAgentTests(TestCase):
         self.assertTrue(all(r["status"] == "COMPLETED" for r in results))
 
         sent_payload = mock_post.call_args.kwargs["json"]
-        self.assertEqual(sent_payload["framework_version"], "2.13.0")
+        self.assertEqual(sent_payload["framework_version"], "2.16.0")
         self.assertEqual(sent_payload["sync_type"], "FULL_SYNC")
 
         ad_user = User.objects.get(username="agent.ad.user")
@@ -1491,3 +1491,300 @@ class LocalPasswordPolicyHardeningTests(TestCase):
         self.assertEqual(res_adm_create.status_code, 200)
         self.assertIn("password2", res_adm_create.context["adminform"].form.errors)
         self.assertFalse(User.objects.filter(username="emp903").exists())
+
+
+class BotDefenseV216ChallengeTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(
+            username="challenge_user",
+            password="Challenge26!",
+            is_active=True,
+            password_changed_at=timezone.now(),
+            signature="signatures/challenge.png",
+        )
+
+    def _signed_token_at(self, ts_ms: int) -> str:
+        import hashlib
+        import hmac
+        from django.conf import settings
+        nonce = "abc123def456"
+        sig = hmac.new(
+            settings.SECRET_KEY.encode("utf-8"),
+            f"{ts_ms}.{nonce}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return f"{ts_ms}.{nonce}.{sig}"
+
+    def test_login_challenge_endpoint_and_clock_skew_proof_acceptance(self):
+        res = self.client.get(reverse("login_challenge"))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res["Cache-Control"], "no-store")
+        data = res.json()
+        self.assertIn("challenge_token", data)
+        self.assertEqual(data["min_elapsed_ms"], 350)
+
+        # Even if client clock is skewed, server-signed token generated >= 350ms ago succeeds
+        valid_token = self._signed_token_at(int(time.time() * 1000) - 1000)
+        login_res = self.client.post(
+            reverse("login"),
+            {
+                "username": "challenge_user",
+                "password": "Challenge26!",
+                "login_mode": "local",
+                "login_challenge": valid_token,
+            },
+        )
+        self.assertRedirects(login_res, reverse("dashboard"), fetch_redirect_response=False)
+
+    def test_login_challenge_rejects_fast_expired_and_tampered(self):
+        too_fast = self._signed_token_at(int(time.time() * 1000) - 50)
+        res_fast = self.client.post(
+            reverse("login"),
+            {
+                "username": "challenge_user",
+                "password": "Challenge26!",
+                "login_mode": "local",
+                "login_challenge": too_fast,
+            },
+        )
+        self.assertEqual(res_fast.status_code, 400)
+        self.assertFalse(res_fast.headers.get("X-Challenge-Expired"))
+        self.assertTrue(
+            TransactionLog.objects.filter(category="bot_defense", action="BOT_TIMING_VIOLATION").exists()
+        )
+
+        expired = self._signed_token_at(int(time.time() * 1000) - (25 * 3600 * 1000))
+        res_exp = self.client.post(
+            reverse("login"),
+            {
+                "username": "challenge_user",
+                "password": "Challenge26!",
+                "login_mode": "local",
+                "login_challenge": expired,
+            },
+        )
+        self.assertEqual(res_exp.status_code, 400)
+        self.assertEqual(res_exp.headers.get("X-Challenge-Expired"), "1")
+
+        res_tamper = self.client.post(
+            reverse("login"),
+            {
+                "username": "challenge_user",
+                "password": "Challenge26!",
+                "login_mode": "local",
+                "login_challenge": "12345.nonce.invalidsig",
+            },
+        )
+        self.assertEqual(res_tamper.status_code, 400)
+        self.assertEqual(res_tamper.headers.get("X-Challenge-Expired"), "1")
+
+    def test_client_elapsed_ms_fallback_and_rate_limit_header(self):
+        res_fast_fallback = self.client.post(
+            reverse("login"),
+            {
+                "username": "challenge_user",
+                "password": "Challenge26!",
+                "login_mode": "local",
+                "client_elapsed_ms": "100",
+            },
+        )
+        self.assertEqual(res_fast_fallback.status_code, 400)
+
+        with patch("apps.accounts.bot_defense.spoke_rate_limiter.is_allowed", return_value=(False, 42)):
+            res_429 = self.client.post(
+                reverse("login"),
+                {
+                    "username": "challenge_user",
+                    "password": "Challenge26!",
+                    "login_mode": "local",
+                },
+            )
+        self.assertEqual(res_429.status_code, 429)
+        self.assertEqual(res_429.headers.get("Retry-After"), "42")
+        self.assertTrue(
+            TransactionLog.objects.filter(category="bot_defense", action="IP_RATE_LIMITED").exists()
+        )
+
+
+class IdleSessionTimeoutTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.admin = User.objects.create_superuser(
+            username="idle_admin",
+            password="IdleAdmin26!",
+            is_active=True,
+            password_changed_at=timezone.now(),
+            signature="signatures/idle_admin.png",
+        )
+        self.user = User.objects.create_user(
+            username="idle_emp",
+            password="IdleEmp26!",
+            is_active=True,
+            password_changed_at=timezone.now(),
+            signature="signatures/idle_emp.png",
+        )
+
+    def test_idle_timeout_expires_web_and_api_and_logs_to01(self):
+        from apps.core.system_settings import get_system_settings
+
+        cfg = get_system_settings()
+        cfg.ciam_idle_timeout_minutes = 15
+        cfg.ciam_idle_warning_seconds = 60
+        cfg.ciam_session_ttl_minutes = 480
+        cfg.save()
+
+        self.client.force_login(self.user)
+        # First request initializes session timestamps
+        self.assertEqual(self.client.get(reverse("dashboard")).status_code, 200)
+
+        # Simulate 16 minutes of inactivity
+        session = self.client.session
+        session["last_activity_at"] = int(time.time()) - (16 * 60)
+        session.save()
+
+        web_res = self.client.get(reverse("claim_list"))
+        self.assertEqual(web_res.status_code, 302)
+        self.assertIn("reason=idle_timeout", web_res.url)
+
+        to_log = TransactionLog.objects.filter(category="ciam_sso", action="session_idle_timeout").first()
+        self.assertIsNotNone(to_log)
+        self.assertTrue(bool(to_log.ip_address))
+
+        # Login notice renders cleanly on login page
+        notice_res = self.client.get(web_res.url)
+        self.assertEqual(notice_res.status_code, 200)
+        self.assertContains(notice_res, "Idle Timeout")
+
+        # API request returns 401 with X-Session-Expired header
+        self.client.force_login(self.user)
+        self.client.get(reverse("dashboard"))
+        session = self.client.session
+        session["last_activity_at"] = int(time.time()) - (16 * 60)
+        session.save()
+
+        api_res = self.client.get(reverse("notification_feed"), HTTP_ACCEPT="application/json")
+        self.assertEqual(api_res.status_code, 401)
+        self.assertEqual(api_res.headers.get("X-Session-Expired"), "idle_timeout")
+
+    def test_background_polling_does_not_reset_activity_but_keepalive_does(self):
+        from apps.core.system_settings import get_system_settings
+
+        cfg = get_system_settings()
+        cfg.ciam_idle_timeout_minutes = 30
+        cfg.save()
+
+        self.client.force_login(self.user)
+        self.client.get(reverse("dashboard"))
+        stale_ts = int(time.time()) - 600
+        session = self.client.session
+        session["last_activity_at"] = stale_ts
+        session.save()
+
+        poll_res = self.client.get(reverse("notification_feed"), HTTP_ACCEPT="application/json")
+        self.assertEqual(poll_res.status_code, 200)
+        self.assertEqual(self.client.session["last_activity_at"], stale_ts)
+
+        keep_res = self.client.post(reverse("session_keepalive"))
+        self.assertEqual(keep_res.status_code, 200)
+        self.assertTrue(keep_res.json()["ok"])
+        self.assertGreater(self.client.session["last_activity_at"], stale_ts)
+
+    def test_hard_session_ttl_and_settings_persistence(self):
+        from apps.core.system_settings import get_system_settings
+
+        cfg = get_system_settings()
+        cfg.ciam_session_ttl_minutes = 60
+        cfg.ciam_idle_timeout_minutes = 30
+        cfg.save()
+
+        self.client.force_login(self.admin)
+        self.client.get(reverse("dashboard"))
+        session = self.client.session
+        session["session_started_at"] = int(time.time()) - (61 * 60)
+        session["last_activity_at"] = int(time.time())
+        session.save()
+
+        res = self.client.get(reverse("system_settings"))
+        self.assertEqual(res.status_code, 302)
+        self.assertIn("reason=idle_timeout", res.url)
+
+        # Admin updates idle timeout via CIAM settings API
+        self.client.force_login(self.admin)
+        put_res = self.client.put(
+            reverse("ciam_settings_api"),
+            data=json.dumps({
+                "ciam_idle_timeout_minutes": 45,
+                "ciam_idle_warning_seconds": 90,
+                "ciam_session_ttl_minutes": 480,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(put_res.status_code, 200)
+        get_res = self.client.get(reverse("ciam_settings_api"))
+        self.assertEqual(get_res.json()["settings"]["ciam_idle_timeout_minutes"], 45)
+        self.assertEqual(get_res.json()["settings"]["ciam_idle_warning_seconds"], 90)
+
+
+class AuditLogMatrixV215Tests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.admin = User.objects.create_superuser(
+            username="audit_admin",
+            password="AuditAdmin26!",
+            is_active=True,
+            password_changed_at=timezone.now(),
+            signature="signatures/audit_admin.png",
+        )
+        self.ad_user = User.objects.create_user(
+            username="ad_breakglass",
+            password="UnusedPassword26!",
+            is_ad_auth=True,
+            auth_source=User.AuthSource.AD,
+            is_active=True,
+            signature="signatures/ad_bg.png",
+        )
+
+    def test_transaction_log_always_records_mandatory_ip_and_bg02_and_cfg01(self):
+        from apps.core.audit import record_transaction_log
+        from apps.core.forms import SystemSettingsForm
+        from apps.core.system_settings import get_system_settings
+
+        # Background call without request defaults to '127.0.0.1 (SYSTEM)'
+        bg_entry = record_transaction_log(
+            category="system_job",
+            action="background_test",
+            message="Background job",
+        )
+        self.assertEqual(bg_entry.ip_address, "127.0.0.1 (SYSTEM)")
+
+        # BG-02: AD login during Break-Glass logs security_break_glass / fallback_ad_login with client IP
+        cfg = get_system_settings()
+        cfg.ciam_break_glass_active = True
+        cfg.ad_gateway_url = "http://172.18.0.1:3100"
+        cfg.save()
+
+        with patch("apps.accounts.views.verify_ad_credentials", return_value=True):
+            res = self.client.post(
+                reverse("login"),
+                {"username": "ad_breakglass", "password": "AdPassword1!", "login_mode": "ad"},
+                REMOTE_ADDR="127.0.0.1",
+                HTTP_X_FORWARDED_FOR="49.231.185.245, 172.18.0.2",
+            )
+        self.assertRedirects(res, reverse("dashboard"), fetch_redirect_response=False)
+        bg02 = TransactionLog.objects.filter(category="security_break_glass", action="fallback_ad_login").first()
+        self.assertIsNotNone(bg02)
+        self.assertEqual(bg02.ip_address, "49.231.185.245")
+
+        # CFG-01: Saving CIAM fields via web system_settings writes TransactionLog
+        self.client.force_login(self.admin)
+        form = SystemSettingsForm(instance=cfg)
+        data = {name: form[name].value() for name in form.fields if form[name].value() is not None}
+        data["public_base_url"] = "https://pettycash.windowasia.com"
+        data["ciam_idle_timeout_minutes"] = "60"
+        save_res = self.client.post(reverse("system_settings"), data)
+        self.assertRedirects(save_res, reverse("system_settings"))
+        cfg01 = TransactionLog.objects.filter(category="system_setting", action="update_ciam_settings").first()
+        self.assertIsNotNone(cfg01)
+        self.assertIn("ciam_idle_timeout_minutes", json.loads(cfg01.details)["changed_fields"])
+        self.assertTrue(bool(cfg01.ip_address))

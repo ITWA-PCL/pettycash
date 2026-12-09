@@ -150,5 +150,6 @@ class PettyCashUserAdmin(UserAdmin):
                         "source": "django_admin",
                     },
                     triggered_by=f"user:{request.user.username}",
+                    request=request,
                 )
         return response

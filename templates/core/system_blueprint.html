@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}System Blueprint (Admin) | Petty Cash{% endblock %}
+{% block content %}
+<section class="dashboard-header system-settings-header">
+  <div>
+    <span class="eyebrow">ISO 27001 · DOCS-AS-CODE</span>
+    <h1>System Blueprint (Admin)</h1>
+    <p class="muted">พิมพ์เขียวสถาปัตยกรรมระบบ Petty Cash (Framework v{{ blueprint.framework_version }} · {{ blueprint.section_count }} หมวด)</p>
+  </div>
+  <div style="display: flex; gap: .5rem; flex-wrap: wrap;">
+    <a class="button button-secondary button-compact" href="{% url 'system_settings' %}">กลับหน้าตั้งค่าระบบ</a>
+    <a class="button button-secondary button-compact" href="{% url 'system_blueprint_export_api' %}" download>⬇ Export .md</a>
+    <button class="button button-primary button-compact" type="button" id="blueprint-print-btn">🖨️ พิมพ์ / Save PDF</button>
+  </div>
+</section>
+
+<div class="blueprint-shell">
+  <section class="card blueprint-toolbar">
+    <div class="form-field blueprint-search" style="margin: 0;">
+      <label for="blueprint-search-input">ค้นหาในเอกสารพิมพ์เขียว</label>
+      <input id="blueprint-search-input" type="search" placeholder="พิมพ์คำค้น เช่น PKCE, IdleTimeout, ClaimRequest, TransactionLog...">
+    </div>
+    <nav class="blueprint-toc" aria-label="สารบัญ System Blueprint">
+      {% for section in blueprint.sections %}
+        <a class="button button-secondary button-compact" href="#bp-{{ section.slug }}">{{ section.filename }}</a>
+      {% endfor %}
+    </nav>
+  </section>
+
+  {% for section in blueprint.sections %}
+    <article class="card blueprint-section" id="bp-{{ section.slug }}" data-blueprint-section data-search-text="{{ section.title|lower }} {{ section.filename|lower }}">
+      <div class="blueprint-section-meta">
+        <strong>📄 {{ section.filename }}</strong>
+        <span>{{ section.line_count }} บรรทัด</span>
+        <span>อัปเดต: {{ section.updated_at|slice:":19" }} UTC</span>
+        {% if section.has_mermaid %}<span>📊 Mermaid Diagram</span>{% endif %}
+      </div>
+      <div class="blueprint-markdown">{{ section.html|safe }}</div>
+    </article>
+  {% empty %}
+    <section class="card"><p class="muted">ไม่พบไฟล์เอกสารใน <code>docs/blueprint/</code></p></section>
+  {% endfor %}
+</div>
+
+<script>
+  (() => {
+    const searchInput = document.getElementById('blueprint-search-input');
+    const sections = [...document.querySelectorAll('[data-blueprint-section]')];
+    if (searchInput && sections.length) {
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim().toLowerCase();
+        sections.forEach((sec) => {
+          const text = `${sec.dataset.searchText || ''} ${sec.textContent || ''}`.toLowerCase();
+          sec.hidden = Boolean(q && !text.includes(q));
+        });
+      });
+    }
+
+    document.getElementById('blueprint-print-btn')?.addEventListener('click', () => window.print());
+
+    if (document.querySelector('.mermaid')) {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js';
+      script.async = true;
+      script.onload = () => {
+        if (!window.mermaid) return;
+        const isDark = document.documentElement.classList.contains('dark-mode');
+        window.mermaid.initialize({ startOnLoad: false, theme: isDark ? 'dark' : 'default' });
+        window.mermaid.run({ querySelector: '.mermaid' });
+      };
+      document.body.appendChild(script);
+    }
+  })();
+</script>
+{% endblock %}

@@ -17,10 +17,21 @@ def record_transaction_log(
     records_count: int = 0,
     duration_ms: int = 0,
     triggered_by: str = "system",
+    *,
+    request=None,
+    ip_address: Optional[str] = None,
 ) -> TransactionLog:
     """
-    Standardized ISO 27001 Security Audit Log (v2.12.0 Section 4).
+    Standardized ISO 27001 Security Audit Log (v2.15.0 Section 2.2 & Section 4).
     """
+    if isinstance(ip_address, str) and ip_address.strip():
+        resolved_ip = ip_address.strip()
+    elif request is not None:
+        from apps.accounts.bot_defense import extract_client_ip
+        resolved_ip = extract_client_ip(request) or "127.0.0.1"
+    else:
+        resolved_ip = "127.0.0.1 (SYSTEM)"
+
     if details is not None and not isinstance(details, str):
         try:
             details_str = json.dumps(details, ensure_ascii=False)
@@ -33,6 +44,7 @@ def record_transaction_log(
         category=category,
         action=action,
         status=status,
+        ip_address=resolved_ip[:50],
         message=message[:500],
         details=details_str,
         records_count=records_count,

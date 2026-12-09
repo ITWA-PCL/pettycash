@@ -15,6 +15,7 @@ AUDIT_ACTION_LABELS = {
     "DAILY_PENDING_REMINDER": "ส่งแจ้งเตือนงานค้างประจำวัน", "AUTO_CONFIRM_RECEIPT": "ระบบถือว่ารับเงินอัตโนมัติ",
     "UPDATE_SYSTEM_SETTINGS": "แก้ไขการตั้งค่าระบบ", "TEST_DATABASE": "ทดสอบฐานข้อมูล", "TEST_AD": "ทดสอบ AD Gateway", "TEST_TELEGRAM": "ทดสอบ Telegram Bot", "TEST_TELEGRAM_WEBHOOK": "ทดสอบ Telegram Webhook",
     "SET_TELEGRAM_WEBHOOK": "เชื่อมต่อ Telegram Webhook", "TELEGRAM_BOT_STARTED": "เปิดใช้งาน Telegram Bot", "UPDATE_SERVER_CONFIGURATION": "แก้ชุดค่าตั้งต้นเซิร์ฟเวอร์", "EXPORT_SERVER_CONFIGURATION": "ดาวน์โหลดชุดค่าตั้งต้นเซิร์ฟเวอร์",
+    "VIEW_SYSTEM_BLUEPRINT": "เปิดดูเอกสาร System Blueprint", "EXPORT_SYSTEM_BLUEPRINT": "ส่งออกเอกสาร System Blueprint",
 }
 
 
@@ -53,7 +54,18 @@ class SystemSettings(models.Model):
     ciam_sso_enabled = models.BooleanField(default=False)
     ciam_break_glass_active = models.BooleanField(default=False)
     ciam_auto_provision_group = models.CharField(max_length=100, default="ผู้ขอเบิก", blank=True)
-    ciam_session_ttl_minutes = models.PositiveIntegerField(default=480)
+    ciam_session_ttl_minutes = models.PositiveIntegerField(
+        default=480,
+        validators=[MinValueValidator(15), MaxValueValidator(1440)],
+    )
+    ciam_idle_timeout_minutes = models.PositiveIntegerField(
+        default=30,
+        validators=[MinValueValidator(5), MaxValueValidator(1440)],
+    )
+    ciam_idle_warning_seconds = models.PositiveIntegerField(
+        default=60,
+        validators=[MinValueValidator(10), MaxValueValidator(300)],
+    )
     ciam_m2m_key = SecretTextField(blank=True)
     maintenance_mode = models.BooleanField(default=False)
     maintenance_message = models.CharField(max_length=255, default="กำลังปรับปรุงระบบเพื่อให้ใช้งานได้ดียิ่งขึ้น")
@@ -169,6 +181,7 @@ class TransactionLog(models.Model):
     category = models.CharField(max_length=50)  # 'ciam_sso', 'security_break_glass', 'system_setting', 'password_policy'
     action = models.CharField(max_length=100)
     status = models.CharField(max_length=20, default="success")  # 'success', 'failed', 'warning', 'info'
+    ip_address = models.CharField(max_length=50, default="127.0.0.1 (SYSTEM)")
     message = models.CharField(max_length=500)
     details = models.TextField(blank=True, null=True)  # JSON String
     records_count = models.IntegerField(default=0)
@@ -180,6 +193,7 @@ class TransactionLog(models.Model):
         ordering = ("-created_at",)
         indexes = [
             models.Index(fields=("category",), name="trans_log_cat_idx"),
+            models.Index(fields=("ip_address",), name="idx_trans_logs_ip"),
             models.Index(fields=("-created_at",), name="trans_log_created_idx"),
         ]
 

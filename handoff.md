@@ -1,5 +1,44 @@
 # บันทึกส่งต่องาน: Petty Cash
 
+## ข้อกำหนดบังคับก่อนเริ่มงาน (Mandatory Pre-Work SOP)
+
+- **หลังอ่าน `HANDOFF.md` ทุกครั้ง ต้องรัน `git fetch origin` ก่อนลงมือทำงานทุกครั้ง** เพื่อตรวจสอบสถานะล่าสุดของ `origin/main` และ `origin/Sec1` และดึง/merge การเปลี่ยนแปลงจาก `origin/main` เข้า branch `Sec1` ก่อนเริ่มพัฒนาต่อ (หาก `origin/main` มี commit ใหม่)
+- **ข้อกำหนดการ Push:** ทำงานและ push เฉพาะ branch `Sec1` (`git push -u origin Sec1`) เท่านั้น ห้าม push เข้า `main` หรือ branch อื่นโดยตรง และตรวจ `git status` เสมอว่าไม่มี `.env`, รหัสผ่าน, ไฟล์ฐานข้อมูล หรือข้อมูลจริงปนเปื้อน
+
+## 9 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.16.0 ครบทั้ง 4 เฟส (Sec1)
+
+- **1. เฟส 1 — Database Schema, Mandatory `TransactionLog.ip_address` & Log Matrix (v2.15.0):**
+  - สร้างและ apply migration `apps/core/migrations/0030_ciam_v216_idle_timeout_and_log_ip.py` เพิ่ม `SystemSettings.ciam_idle_timeout_minutes` (default `30`, 5–1440 นาที), `SystemSettings.ciam_idle_warning_seconds` (default `60`, 10–300 วินาที), ขอบเขต `ciam_session_ttl_minutes` (15–1440 นาที), และคอลัมน์ `TransactionLog.ip_address` (`max_length=50`, default `'127.0.0.1 (SYSTEM)'`) พร้อม Index `idx_trans_logs_ip`
+  - ปรับ `record_transaction_log()` ใน `apps/core/audit.py` ให้ระบุ `ip_address` ทุกครั้ง (รับ `request=request` หรือ `ip_address=...`, หากไม่ระบุใช้ `'127.0.0.1 (SYSTEM)'`) และอัปเดตทุกจุดเรียกใน `ciam_sso.py`, `ciam_agent.py`, `accounts/views.py`, `accounts/admin.py`, `core/views.py`
+  - เพิ่ม Log `BG-02` (`security_break_glass / fallback_ad_login`) เมื่อเข้าด้วย AD ระหว่างเปิด Break-Glass และ `CFG-01` (`system_setting / update_ciam_settings`) เมื่อแก้ค่า `ciam_*` ผ่านหน้า `system_settings`
+- **2. เฟส 2 — Clock-Skew-Proof HMAC Login Challenge (v2.16.0 หมวด F.4, F.5):**
+  - เพิ่ม `create_login_challenge()` และ `verify_login_challenge()` (HMAC-SHA256 รองรับ `SECRET_KEY_FALLBACKS`, เกณฑ์ `>= 350ms` และ `<= 24 ชม.`) ใน `apps/accounts/bot_defense.py`, เปิด `GET /api/v1/auth/login-challenge` (`Cache-Control: no-store`), คง 3-tuple signature ของ `verify_bot_defense`, แนบ `Retry-After` บน `429` + `X-Challenge-Expired: 1` เมื่อหมดอายุ, และแยก Event `IP_RATE_LIMITED`, `BOT_HONEYPOT_DETECTED`, `BOT_TIMING_VIOLATION`
+  - อัปเดต `templates/registration/login.html` ใช้ hidden `login_challenge` + `client_elapsed_ms` (`performance.now()`) และ banner `?reason=idle_timeout` โดยคง layout เดิมทั้งคอม/มือถือ
+- **3. เฟส 3 — Configurable Per-App Idle Session Timeout & Dual-Timer (v2.14.0–v2.15.0 หมวด H):**
+  - เพิ่ม `IdleTimeoutMiddleware` ใน `apps/accounts/middleware.py` (ลงทะเบียนใน `config/settings.py` หลัง `AuthenticationMiddleware` และก่อน `PasswordRotationMiddleware`) บังคับทั้ง Hard Limit (`ciam_session_ttl_minutes`) และ Sliding Idle (`ciam_idle_timeout_minutes`), ยกเว้น polling (`/notifications/feed/`, `/settings/overview/health/`, `/profile/telegram/check/`) ไม่ให้รีเซ็ต `last_activity_at`, บันทึก `TO-01` (`session_idle_timeout`) พร้อม IP, ตอบ `401` + `X-Session-Expired` สำหรับ API หรือ redirect ไป `/login/?reason=idle_timeout&next=...`
+  - เพิ่ม `POST /api/auth/session/keepalive/`, Context Processor `idle_timeout_config`, `static/js/idle-timeout.js` + `<dialog id="idle-timeout-dialog">` นอก `#page-content` (ไม่ใช้ `<form>` submit จึงไม่ชน `page-loading-overlay`), และเปิดให้ตั้งค่าได้ใน `SystemSettingsForm`, `/api/settings/ciam-sso/` และ `templates/core/system_settings.html` (พร้อมแก้ IP whitelist hint เป็น `157.173.219.153`)
+- **4. เฟส 4 — In-App System Blueprint, `AGENTS.md` & Framework Version `2.16.0` (v2.16.0 หมวด I):**
+  - สร้าง `docs/blueprint/01-architecture.md` ถึง `05-decisions-and-gotchas.md` (พร้อม Mermaid Diagrams และ Zero Secrets) และ `AGENTS.md` (กฎ Session Startup + "No Doc, No Done" + Zero-Secrets + `Sec1` Push SOP)
+  - สร้าง `apps/core/blueprint.py` และ `templates/core/system_blueprint.html` เปิด Admin-only API `GET /api/v1/system/blueprint` (+ `/api/system/blueprint`), `GET /api/v1/system/blueprint/export` (`.md`), หน้า `/settings/system/blueprint/` พร้อมปุ่มลิงก์ใน `system_settings.html` และบันทึก Audit Log `VIEW_SYSTEM_BLUEPRINT` / `EXPORT_SYSTEM_BLUEPRINT` (ผู้ใช้ทั่วไปได้ `403`)
+  - อัปเกรด `CIAM_FRAMEWORK_VERSION = "2.16.0"` ใน `apps/core/ciam_agent.py` (เว้นหมวด E In-App AI Copilot ตามเดิม)
+- **ผลการตรวจสอบหลังแก้ไขทั้งหมด (Windows / SQLite, `.venv\Scripts\python.exe`):**
+  - `manage.py check`: ผ่าน (0 issues)
+  - `manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
+  - `manage.py test apps.accounts apps.core -v 2`: ผ่านครบ **221/221 tests** (`403.479s` — รวมชุดใหม่ `BotDefenseV216ChallengeTests`, `IdleSessionTimeoutTests`, `AuditLogMatrixV215Tests`, `SystemBlueprintTests`)
+  - `manage.py test apps.accounts apps.core apps.claims -v 2`: ผ่าน **445/450 tests** (`898.162s`) โดย 5 errors เป็นข้อจำกัดเดิมของ Windows/SQLite ใน `apps.claims` เท่านั้น (`PermissionError: [WinError 32]` Temp PDF cleanup 2 เคส และ `sqlite3.OperationalError: database table is locked` ใน Concurrency ThreadPoolExecutor tests 3 เคส — ไม่มี test failure ในโค้ดที่แก้ใหม่)
+  - เอกสารและโค้ดทั้งหมดผ่าน `git diff --check` และ commit/push ขึ้น `origin/Sec1` ตามคำสั่งผู้ใช้เรียบร้อยแล้ว
+
+## 9 ธันวาคม 2026 — ซิงก์ `origin/main` เข้า `Sec1` และตั้งเงื่อนไข `git fetch origin` หลังอ่าน HANDOFF.md
+
+- **การซิงก์โค้ดจาก `origin/main` เข้า `Sec1`:**
+  - รัน `git fetch origin` พบ `origin/main` ขยับจาก `6e7ebfe` เป็น `be706cc` (รวม PR #12 `eadc8e2` ของ `Sec1`, PR #14 `929e764` จาก `process-flow`: เตือนเชื่อมต่อ Telegram, บันทึก `LOGIN_SSO` audit log, เก็บ return target หลัง SSO และ `core.0029_telegram_bot_contact`, และ PR #13 `be706cc`: pin NGINX 1.30.7 Alpine ใน `deploy/compose.yml`)
+  - รวม `origin/main` เข้า `Sec1` ที่ merge commit `029fe1b` (ไฟล์โค้ด/เทมเพลต/migration รวม cleanly ทั้งหมด และแก้ conflict ใน `handoff.md` โดยคงประวัติวันที่ 20 พ.ย. 2026 จาก `origin/main` ไว้เหนือบันทึก 18 พ.ย. 2026 ของ `Sec1` ตามลำดับเวลา)
+- **ผลการตรวจระบบและฐานข้อมูลในเครื่อง:**
+  - `requirements.txt` ไม่มีการเปลี่ยนแปลง; มี migration ใหม่ 1 ไฟล์คือ `apps/core/migrations/0029_telegram_bot_contact.py` (รัน `.venv\Scripts\python.exe manage.py migrate` บน `db.sqlite3` ในเครื่องเรียบร้อยแล้ว — `[X] core.0029_telegram_bot_contact`, ไม่มี migration ค้าง)
+  - `.venv\Scripts\python.exe manage.py check`: ผ่าน (`System check identified no issues (0 silenced).`)
+  - `.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
+- **ข้อกำหนดใหม่:** เพิ่มกฎบังคับให้อ่าน `HANDOFF.md` แล้วต้องรัน `git fetch origin` ก่อนเริ่มงานทุกครั้งไว้ด้านบนสุดของไฟล์ (รวมส่งเข้า `origin/Sec1` พร้อมรอบ v2.16.0 แล้ว)
+
 ## ส่งงาน 20 พฤศจิกายน 2026 — อนุญาต push แล้ว
 
 - ผู้ใช้สั่ง “push เลย” หลังตรวจสรุปงานทั้งสามส่วน: เตือน Start Telegram เฉพาะบัญชีที่ Bot ติดต่อไม่ได้, แสดง LOGIN_SSO ในหน้า log และกลับเข้าคำขอเดิมหลังล็อกอิน

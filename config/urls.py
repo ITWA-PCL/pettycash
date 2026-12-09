@@ -5,7 +5,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from apps.accounts.views import (
-    ciam_directory_account_status_api, ciam_directory_accounts_api, forced_password_change, login_view, logout_view, signature_image, signature_setup,
+    ciam_directory_account_status_api, ciam_directory_accounts_api, forced_password_change, login_challenge_view, login_view, logout_view, session_keepalive_view, signature_image, signature_setup,
     sso_authorize_url_view, sso_break_glass_toggle, sso_callback_view, sso_config_view,
     sso_login_redirect, sso_start_view, telegram_test_message, theme_preference,
     user_create, user_delete, user_edit, user_list, user_toggle_active,
@@ -24,6 +24,7 @@ from apps.core.server_configuration import server_configuration
 from apps.accounts.views import signature_image
 from apps.claims.views import claim_signature_image
 from apps.core.views import system_web_health
+from apps.core.blueprint import system_blueprint_api, system_blueprint_export_api, system_blueprint_view
 from apps.core.telegram_connection import check_connection, dismiss_reminder, open_bot
 
 
@@ -39,6 +40,9 @@ urlpatterns = [
     path("notifications/feed/", notification_feed, name="notification_feed"),
     path("login/", login_view, name="login"),
     path("logout/", logout_view, name="logout"),
+    path("api/v1/auth/login-challenge", login_challenge_view, name="login_challenge"),
+    path("api/v1/auth/login-challenge/", login_challenge_view, name="login_challenge_slash"),
+    path("api/auth/session/keepalive/", session_keepalive_view, name="session_keepalive"),
     path("profile/password/change/", forced_password_change, name="forced_password_change"),
     path("auth/sso/login/", sso_login_redirect, name="sso_login_redirect"),
     path("auth/sso/callback/", sso_callback_view, name="sso_callback"),
@@ -71,6 +75,14 @@ urlpatterns = [
     path("business-units/<int:bu_id>/delete/", business_unit_delete, name="business_unit_delete"),
     path("settings/users/", user_list, name="user_list"),
     path("settings/system/", system_settings, name="system_settings"),
+    path("settings/system/blueprint/", system_blueprint_view, name="system_blueprint"),
+    path("api/v1/system/blueprint", system_blueprint_api, name="system_blueprint_api"),
+    path("api/v1/system/blueprint/", system_blueprint_api, name="system_blueprint_api_slash"),
+    path("api/system/blueprint", system_blueprint_api, name="system_blueprint_fallback_api"),
+    path("api/system/blueprint/", system_blueprint_api, name="system_blueprint_fallback_api_slash"),
+    path("api/v1/system/blueprint/export", system_blueprint_export_api, name="system_blueprint_export_api"),
+    path("api/v1/system/blueprint/export/", system_blueprint_export_api, name="system_blueprint_export_api_slash"),
+    path("api/system/blueprint/export", system_blueprint_export_api, name="system_blueprint_export_fallback_api"),
     path('settings/system/server/', server_configuration, name='server_configuration'),
     path('settings/system/telegram-webhook/', configure_telegram_webhook, name='configure_telegram_webhook'),
     path("settings/overview/", system_overview, name="system_overview"),
