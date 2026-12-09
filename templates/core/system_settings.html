@@ -5,13 +5,16 @@
 {% block content %}
 <section class="dashboard-header system-settings-header">
   <div><span class="eyebrow">ตั้งค่าระบบ</span><h1>ตั้งค่าระบบ</h1><p class="muted">ปรับกฎธุรกิจที่มีผลกับคำขอใหม่ได้ทันที</p></div>
-  <a class="button button-secondary button-compact" href="{% url 'admin_operations' %}">ศูนย์ควบคุมผู้ดูแล</a>
+  <div style="display: flex; gap: .5rem; flex-wrap: wrap;">
+    <a class="button button-secondary button-compact" href="{% url 'system_blueprint' %}" data-no-partial-navigation>📘 System Blueprint (Admin)</a>
+    <a class="button button-secondary button-compact" href="{% url 'admin_operations' %}">ศูนย์ควบคุมผู้ดูแล</a>
+  </div>
 </section>
 <form method="post" data-confirm="ยืนยันบันทึกการตั้งค่าระบบ? การเปลี่ยนแปลงจะมีผลกับการใช้งานใหม่ทันที">
   {% csrf_token %}
   <section class="card user-form-card"><h2>กฎการดำเนินงาน</h2>
     <div class="form-grid">
-      {% for field in form %}{% if field.name not in form.integration_names and field.name != 'ad_enabled' and field.name != 'ciam_enabled' and field.name != 'ciam_sso_enabled' and field.name != 'ciam_break_glass_active' and field.name != 'telegram_enabled' and field.name != 'require_signature_on_first_login' and field.name != 'claim_print_enabled' and field.name != 'auto_receive_enabled' and field.name != 'auto_receive_after_days' and field.name != 'petty_receive_after_days' and field.name != 'maintenance_mode' and field.name != 'maintenance_message' and field.name != 'log_retention_days' %}
+      {% for field in form %}{% if field.name not in form.integration_names and field.name != 'ad_enabled' and field.name != 'ciam_enabled' and field.name != 'ciam_sso_enabled' and field.name != 'ciam_break_glass_active' and field.name != 'ciam_session_ttl_minutes' and field.name != 'ciam_idle_timeout_minutes' and field.name != 'ciam_idle_warning_seconds' and field.name != 'telegram_enabled' and field.name != 'require_signature_on_first_login' and field.name != 'claim_print_enabled' and field.name != 'auto_receive_enabled' and field.name != 'auto_receive_after_days' and field.name != 'petty_receive_after_days' and field.name != 'maintenance_mode' and field.name != 'maintenance_message' and field.name != 'log_retention_days' %}
       <div class="form-field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>
       {% endif %}{% endfor %}
     </div>
@@ -66,6 +69,11 @@
       <div class="form-grid" style="margin-top: 0.75rem;">
         {% include 'core/_setting_field.html' with field=form.ciam_auto_provision_group %}
       </div>
+      <div class="form-grid" style="margin-top: 0.75rem;">
+        {% include 'core/_setting_field.html' with field=form.ciam_session_ttl_minutes %}
+        {% include 'core/_setting_field.html' with field=form.ciam_idle_timeout_minutes %}
+        {% include 'core/_setting_field.html' with field=form.ciam_idle_warning_seconds %}
+      </div>
 
       <!-- คำแนะนำ URL เพื่อนำไปกรอกบนหน้าจอ CIAM -->
       <div style="background: rgba(15, 23, 42, 0.6); border-radius: 8px; padding: 0.75rem 1rem; margin-top: 1rem; font-size: 0.8rem;">
@@ -117,7 +125,7 @@
         <ul style="margin: 0.35rem 0 0 1.25rem; padding: 0; line-height: 1.5;">
           <li>ส่งใน Request Header: <code style="color: #a7f3d0;">X-Management-API-Key</code></li>
           <li>Endpoint ตรวจสอบบัญชี: <code style="color: #a7f3d0;">GET {{ request.scheme }}://{{ request.get_host }}/api/v1/directory/accounts/</code></li>
-          <li>Whitelist IP เซิร์ฟเวอร์ CIAM: <code style="color: #a7f3d0;">58.8.188.214, 157.173.219.153</code></li>
+          <li>Whitelist IP เซิร์ฟเวอร์ CIAM: <code style="color: #a7f3d0;">157.173.219.153</code></li>
         </ul>
       </div>
     </div>

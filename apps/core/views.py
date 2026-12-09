@@ -347,6 +347,18 @@ def system_settings(request):
     if request.method == "POST" and form.is_valid():
         form.save()
         AdminAuditLog.objects.create(actor=request.user, action="UPDATE_SYSTEM_SETTINGS", target="System settings")
+        changed_ciam = [field for field in form.changed_data if field.startswith("ciam_")]
+        if changed_ciam:
+            from .audit import record_transaction_log
+            record_transaction_log(
+                category="system_setting",
+                action="update_ciam_settings",
+                status="success",
+                message="แก้ไขการตั้งค่าระบบ Central IAM SSO",
+                details={"changed_fields": changed_ciam, "source": "web_settings"},
+                triggered_by=f"user:{request.user.username}",
+                request=request,
+            )
         messages.success(request, "บันทึกการตั้งค่าระบบเรียบร้อยแล้ว")
         return redirect("system_settings")
     from apps.accounts.ad_auth import ad_gateway_is_configured
@@ -599,6 +611,8 @@ def ciam_settings_api(request):
                 "ciam_ad_gateway_url": config.ad_gateway_url,
                 "ciam_auto_provision_group": config.ciam_auto_provision_group,
                 "ciam_session_ttl_minutes": config.ciam_session_ttl_minutes,
+                "ciam_idle_timeout_minutes": config.ciam_idle_timeout_minutes,
+                "ciam_idle_warning_seconds": config.ciam_idle_warning_seconds,
                 "updated_at": config.updated_at.isoformat() if config.updated_at else "",
             }
         })
@@ -635,8 +649,17 @@ def ciam_settings_api(request):
             config.ciam_auto_provision_group = body["ciam_auto_provision_group"]
             changed_fields.append("ciam_auto_provision_group")
         if "ciam_session_ttl_minutes" in body:
-            config.ciam_session_ttl_minutes = int(body["ciam_session_ttl_minutes"])
+            ttl_val = int(body["ciam_session_ttl_minutes"])
+            config.ciam_session_ttl_minutes = max(15, min(1440, ttl_val))
             changed_fields.append("ciam_session_ttl_minutes")
+        if "ciam_idle_timeout_minutes" in body:
+            idle_val = int(body["ciam_idle_timeout_minutes"])
+            config.ciam_idle_timeout_minutes = max(5, min(1440, idle_val))
+            changed_fields.append("ciam_idle_timeout_minutes")
+        if "ciam_idle_warning_seconds" in body:
+            warn_val = int(body["ciam_idle_warning_seconds"])
+            config.ciam_idle_warning_seconds = max(10, min(300, warn_val))
+            changed_fields.append("ciam_idle_warning_seconds")
 
         config.save()
         record_transaction_log(
@@ -644,8 +667,9 @@ def ciam_settings_api(request):
             action="update_ciam_settings",
             status="success",
             message="แก้ไขการตั้งค่าระบบ Central IAM SSO",
-            details={"changed_fields": changed_fields, "ip": request.META.get("REMOTE_ADDR")},
+            details={"changed_fields": changed_fields},
             triggered_by=f"user:{request.user.username}",
+            request=request,
         )
         return JsonResponse({"status": "success", "message": "บันทึกการตั้งค่า Central IAM เรียบร้อยแล้ว"})
 

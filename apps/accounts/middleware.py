@@ -1,8 +1,13 @@
+import time
+from urllib.parse import urlencode
+
+from django.contrib.auth import logout as auth_logout
 from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
+from apps.core.audit import record_transaction_log
 from apps.core.system_settings import get_system_settings
-from .return_target import remember_setup_target
+from .return_target import remember_setup_target, safe_target
 
 
 def _is_m2m_directory_request(request) -> bool:
@@ -34,6 +39,125 @@ def _is_api_request(request) -> bool:
     if request.headers.get("X-Requested-With") == "XMLHttpRequest":
         return True
     return False
+
+
+class IdleTimeoutMiddleware:
+    """
+    Enterprise ISO 27001 Dual-Timer Session Governance (Section 14 / v2.14.0-v2.15.0):
+    - Hard Limit: ciam_session_ttl_minutes (default 480 mins)
+    - Sliding Inactivity Limit: ciam_idle_timeout_minutes (default 30 mins)
+    Background polling endpoints (notification_feed, system_web_health, telegram_check_connection)
+    are checked for expiration but NEVER reset last_activity_at.
+    """
+    EXEMPT_PREFIXES = (
+        "/static/",
+        "/media/",
+        "/login/",
+        "/logout/",
+        "/auth/",
+        "/api/auth/sso/",
+        "/api/v1/auth/login-challenge",
+        "/api/v1/directory/",
+        "/api/directory/",
+        "/telegram/webhook/",
+    )
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def _is_exempt(self, request) -> bool:
+        if _is_m2m_directory_request(request):
+            return True
+        return request.path.startswith(self.EXEMPT_PREFIXES)
+
+    def _is_background_poll(self, path: str) -> bool:
+        return path in {
+            reverse("notification_feed"),
+            reverse("system_web_health"),
+            reverse("telegram_check_connection"),
+        }
+
+    def __call__(self, request):
+        user = request.user
+        if not user.is_authenticated or self._is_exempt(request):
+            return self.get_response(request)
+
+        try:
+            config = get_system_settings()
+            idle_minutes = max(5, int(getattr(config, "ciam_idle_timeout_minutes", 30) or 30))
+            ttl_minutes = max(15, int(getattr(config, "ciam_session_ttl_minutes", 480) or 480))
+        except Exception:
+            idle_minutes = 30
+            ttl_minutes = 480
+
+        now = int(time.time())
+        session_started_at = request.session.get("session_started_at")
+        last_activity_at = request.session.get("last_activity_at")
+
+        if session_started_at is None:
+            session_started_at = now
+            request.session["session_started_at"] = now
+        if last_activity_at is None:
+            last_activity_at = now
+            request.session["last_activity_at"] = now
+
+        idle_exceeded = (now - int(last_activity_at)) > (idle_minutes * 60)
+        ttl_exceeded = (now - int(session_started_at)) > (ttl_minutes * 60)
+
+        if idle_exceeded or ttl_exceeded:
+            reason = "idle_timeout" if idle_exceeded else "session_ttl"
+            username = user.username
+            target = safe_target(request, request.get_full_path())
+            auth_logout(request)
+
+            msg = (
+                f"ระบบตัดเซสชันและออกจากระบบอัตโนมัติเนื่องจากไม่มีการใช้งานเกิน {idle_minutes} นาที (Idle Timeout)"
+                if idle_exceeded
+                else f"ระบบตัดเซสชันและออกจากระบบอัตโนมัติเนื่องจากครบอายุเซสชันสูงสุด {ttl_minutes} นาที"
+            )
+            record_transaction_log(
+                category="ciam_sso",
+                action="session_idle_timeout",
+                status="info",
+                message=msg,
+                details={
+                    "idle_minutes": idle_minutes,
+                    "ttl_minutes": ttl_minutes,
+                    "reason": reason,
+                    "user": username,
+                },
+                triggered_by="system:idle_timeout",
+                request=request,
+            )
+
+            if _is_api_request(request):
+                response = JsonResponse(
+                    {
+                        "ok": False,
+                        "status": "error",
+                        "code": "SESSION_EXPIRED",
+                        "reason": reason,
+                        "detail": (
+                            f"เซสชันหมดอายุเนื่องจากไม่มีการใช้งานเกิน {idle_minutes} นาที กรุณาเข้าสู่ระบบใหม่"
+                            if idle_exceeded
+                            else "เซสชันหมดอายุตามกำหนดเวลาสูงสุด กรุณาเข้าสู่ระบบใหม่"
+                        ),
+                    },
+                    status=401,
+                )
+                response["X-Session-Expired"] = reason
+                response["Cache-Control"] = "no-store"
+                return response
+
+            params = {"reason": "idle_timeout"}
+            if target:
+                params["next"] = target
+            return redirect(f"{reverse('login')}?{urlencode(params)}")
+
+        if not self._is_background_poll(request.path):
+            request.session["last_activity_at"] = now
+
+        return self.get_response(request)
 
 
 class PasswordRotationMiddleware:

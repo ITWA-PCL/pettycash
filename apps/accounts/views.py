@@ -1,5 +1,6 @@
 import json
 import secrets
+import time
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout as auth_logout, update_session_auth_hash
@@ -21,7 +22,7 @@ from .return_target import consume_setup_target, consume_sso_target, safe_target
 from .password_policy import invalidate_user_sessions
 from .roles import SUPER_ADMIN
 from .ad_auth import ADGatewayError, verify_ad_credentials
-from .bot_defense import verify_bot_defense
+from .bot_defense import create_login_challenge, extract_client_ip, verify_bot_defense
 from .ciam_sso import build_sso_authorize_url, exchange_code_and_login
 from apps.core.telegram import build_telegram_text, send_telegram_message, telegram_is_configured
 from apps.core.audit import log_event, record_transaction_log
@@ -51,9 +52,25 @@ def is_last_active_admin(user):
     ).exclude(pk=user.pk).exists()
 
 
+def login_challenge_view(request):
+    """GET /api/v1/auth/login-challenge : Clock-Skew-Proof HMAC Login Challenge (v2.16.0 Section F.4)."""
+    if request.method != "GET":
+        return HttpResponseNotAllowed(["GET"])
+    response = JsonResponse(create_login_challenge())
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 def login_view(request):
     error = None
-    next_url = safe_target(request, request.POST.get("next") or request.GET.get("next") or "")
+    next_url = safe_target(
+        request,
+        request.POST.get("next")
+        or request.GET.get("next")
+        or request.GET.get("redirect_uri")
+        or "",
+    )
+    idle_timeout_notice = request.GET.get("reason") == "idle_timeout"
     config = get_system_settings()
 
     # If already authenticated, redirect to next_url or dashboard
@@ -66,18 +83,25 @@ def login_view(request):
     if (request.GET.get("code") or request.POST.get("code")) and (request.GET.get("state") or request.POST.get("state")):
         return sso_callback_view(request)
     if request.method == "POST":
-        # Enterprise Bot Defense (Layer 1, 2, 3 - Section 12)
+        # Enterprise Bot Defense (Layer 1, 2, 3 - Section 12 v2.16.0)
         passed, bot_error, status_code = verify_bot_defense(request)
         if not passed:
+            meta = getattr(request, "_bot_defense_meta", {}) or {}
+            event_code = meta.get("event_code") or "blocked_request"
             record_transaction_log(
                 category="bot_defense",
-                action="blocked_request",
+                action=event_code,
                 status="warning",
                 message=bot_error,
-                details={"ip": request.META.get("REMOTE_ADDR"), "status_code": status_code},
+                details={
+                    "ip": meta.get("client_ip") or extract_client_ip(request),
+                    "status_code": status_code,
+                    "reason": meta.get("reason", ""),
+                },
                 triggered_by="system:bot_defense",
+                request=request,
             )
-            return render(
+            response = render(
                 request,
                 "registration/login.html",
                 {
@@ -85,9 +109,16 @@ def login_view(request):
                     "next": next_url,
                     "sso_enabled": config.ciam_sso_enabled,
                     "break_glass_active": config.ciam_break_glass_active,
+                    "idle_timeout_notice": idle_timeout_notice,
+                    "login_challenge": create_login_challenge()["challenge_token"],
                 },
                 status=status_code,
             )
+            if status_code == 429 and meta.get("retry_after"):
+                response["Retry-After"] = str(meta["retry_after"])
+            if meta.get("challenge_expired"):
+                response["X-Challenge-Expired"] = "1"
+            return response
 
         username = request.POST.get("username", "").strip()
         password = request.POST.get("password", "")
@@ -115,16 +146,32 @@ def login_view(request):
 
         if user is not None:
             login(request, user)
+            now_ts = int(time.time())
+            request.session["session_started_at"] = now_ts
+            request.session["last_activity_at"] = now_ts
             request.session["auth_provider"] = "local"
             log_event(user, "LOGIN_AD" if login_mode == "ad" else "LOGIN_LOCAL", user.username)
-            record_transaction_log(
-                category="authentication",
-                action="login_success",
-                status="success",
-                message=f"เข้าสู่ระบบสำเร็จ ({login_mode.upper()}): {user.username}",
-                details={"username": user.username, "mode": login_mode},
-                triggered_by=f"user:{user.username}",
-            )
+            if login_mode == "ad" and config.ciam_break_glass_active:
+                gateway_url = config.ad_gateway_url or ""
+                record_transaction_log(
+                    category="security_break_glass",
+                    action="fallback_ad_login",
+                    status="success",
+                    message=f"เข้าสู่ระบบผ่าน AD Gateway สำรองในช่วง Break-Glass: '{user.username}'",
+                    details={"username": user.username, "gateway": gateway_url, "mode": "ad"},
+                    triggered_by=f"user:{user.username}",
+                    request=request,
+                )
+            else:
+                record_transaction_log(
+                    category="authentication",
+                    action="login_success",
+                    status="success",
+                    message=f"เข้าสู่ระบบสำเร็จ ({login_mode.upper()}): {user.username}",
+                    details={"username": user.username, "mode": login_mode},
+                    triggered_by=f"user:{user.username}",
+                    request=request,
+                )
             if next_url and url_has_allowed_host_and_scheme(next_url, {request.get_host()}):
                 return redirect(next_url)
             return redirect("dashboard")
@@ -137,6 +184,8 @@ def login_view(request):
             "next": next_url,
             "sso_enabled": config.ciam_sso_enabled,
             "break_glass_active": config.ciam_break_glass_active,
+            "idle_timeout_notice": idle_timeout_notice,
+            "login_challenge": create_login_challenge()["challenge_token"],
         },
     )
 
@@ -162,6 +211,7 @@ def forced_password_change(request):
             message=f"ผู้ใช้ '{user.username}' เปลี่ยนรหัสผ่านใหม่เรียบร้อยแล้ว (มีอายุการใช้งาน 90 วัน)",
             details={"username": user.username, "policy": "90_day_rotation"},
             triggered_by=f"user:{user.username}",
+            request=request,
         )
         log_event(user, "CHANGE_PASSWORD_ROTATION", user.username)
         messages.success(request, "เปลี่ยนรหัสผ่านเรียบร้อยแล้ว (มีอายุการใช้งาน 90 วัน)")
@@ -296,10 +346,11 @@ def sso_break_glass_toggle(request):
             "break_glass_active": new_state,
             "prev_state": prev_state,
             "reason": reason,
-            "ip": request.META.get("REMOTE_ADDR"),
+            "ip": extract_client_ip(request),
             "admin": request.user.username,
         },
         triggered_by=f"user:{request.user.username}",
+        request=request,
     )
     if config.telegram_enabled and config.telegram_group_chat_id and telegram_is_configured():
         send_telegram_message(
@@ -321,6 +372,31 @@ def sso_break_glass_toggle(request):
 
     messages.warning(request, f"ระบบ Break-Glass ถูก {'เปิดใช้งาน' if new_state else 'ปิดใช้งาน'}")
     return redirect("system_settings")
+
+
+def session_keepalive_view(request):
+    """POST /api/auth/session/keepalive/ : Reset sliding idle timeout window (Section 14.3)."""
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    if not request.user.is_authenticated:
+        response = JsonResponse(
+            {"ok": False, "code": "SESSION_EXPIRED", "detail": "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่"},
+            status=401,
+        )
+        response["X-Session-Expired"] = "idle_timeout"
+        response["Cache-Control"] = "no-store"
+        return response
+
+    request.session["last_activity_at"] = int(time.time())
+    config = get_system_settings()
+    response = JsonResponse({
+        "ok": True,
+        "idle_timeout_minutes": config.ciam_idle_timeout_minutes,
+        "warning_seconds": config.ciam_idle_warning_seconds,
+        "session_ttl_minutes": config.ciam_session_ttl_minutes,
+    })
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 def logout_view(request):
@@ -379,6 +455,7 @@ def signature_setup(request):
                 message=f"ผู้ใช้ '{user.username}' เปลี่ยนรหัสผ่านจากหน้าโปรไฟล์เรียบร้อยแล้ว",
                 details={"username": user.username, "source": "profile"},
                 triggered_by=f"user:{user.username}",
+                request=request,
             )
             messages.success(request, "เปลี่ยนรหัสผ่านเรียบร้อยแล้ว")
             return redirect("signature_setup")
@@ -472,6 +549,7 @@ def user_edit(request, user_id):
                     "source": "user_management",
                 },
                 triggered_by=f"user:{request.user.username}",
+                request=request,
             )
         log_event(request.user, "UPDATE_USER", managed_user.username)
         messages.success(request, "บันทึกข้อมูลผู้ใช้เรียบร้อยแล้ว")
@@ -684,6 +762,7 @@ def ciam_directory_accounts_api(request):
             account_meta=meta,
             reason=f"Remote provisioning by {created_by}",
             triggered_by="system:ciam",
+            ip_address=_extract_ciam_origin_ip(request),
         )
 
         response = JsonResponse(
@@ -737,6 +816,7 @@ def ciam_directory_account_status_api(request, username: str):
     reason = str(payload.get("reason") or "Status updated via Central Management API").strip()
     updated_by = str(payload.get("updated_by") or "Central-IAM-Service").strip()
 
+    origin_ip = _extract_ciam_origin_ip(request)
     if not is_active:
         if (
             target_user.username.lower() in PROTECTED_ACCOUNTS
@@ -762,6 +842,7 @@ def ciam_directory_account_status_api(request, username: str):
                 message=f"ระงับสิทธิ์บัญชีพนักงาน '{target_user.username}' ผ่าน M2M Directory API: {reason}",
                 details={"username": target_user.username, "reason": reason, "updated_by": updated_by},
                 triggered_by="system:ciam",
+                ip_address=origin_ip,
             )
     else:
         with transaction.atomic():
@@ -774,6 +855,7 @@ def ciam_directory_account_status_api(request, username: str):
                 message=f"คืนสิทธิ์บัญชีพนักงาน '{target_user.username}' ผ่าน M2M Directory API: {reason}",
                 details={"username": target_user.username, "reason": reason, "updated_by": updated_by},
                 triggered_by="system:ciam",
+                ip_address=origin_ip,
             )
 
     response = JsonResponse({

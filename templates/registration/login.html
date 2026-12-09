@@ -36,6 +36,13 @@
         </div>
         <p class="login-description">เลือกวิธีเข้าสู่ระบบ แล้วใช้ Username เดียวกับบัญชีที่ผู้ดูแลตั้งไว้</p>
 
+        {% if idle_timeout_notice %}
+          <div class="alert login-alert" role="alert" style="background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.4); color: #b45309; margin-bottom: 1rem;">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span>เซสชันของคุณหมดอายุเนื่องจากไม่มีการใช้งานระบบเกินระยะเวลาที่กำหนด (Idle Timeout) กรุณาเข้าสู่ระบบใหม่อีกครั้ง</span>
+          </div>
+        {% endif %}
+
         {% if break_glass_active %}
           <div class="alert login-alert" role="alert" style="background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.4); color: #d97706; margin-bottom: 1rem;">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 2.8 17a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
@@ -62,8 +69,9 @@
           <input id="id_security_honey" type="text" name="security_honey" tabindex="-1" autocomplete="off">
         </div>
 
-        <!-- Submission Velocity & Timing Guard (Section 12 / Layer 3) -->
-        <input type="hidden" name="form_render_ts" id="form_render_ts" value="">
+        <!-- Submission Velocity & Timing Guard (Section 12 / Layer 3: Server-Signed HMAC Challenge v2.16.0) -->
+        <input type="hidden" name="login_challenge" id="login_challenge" value="{{ login_challenge }}">
+        <input type="hidden" name="client_elapsed_ms" id="client_elapsed_ms" value="">
 
         {% if login_error %}
           <div class="alert login-alert" role="alert">
@@ -107,10 +115,33 @@
   </section>
   <script>
     (() => {
-      // Record form render timestamp for Timing Guard (Section 12 / Layer 3)
-      const tsInput = document.getElementById('form_render_ts');
-      if (tsInput) {
-        tsInput.value = Date.now();
+      // Clock-Skew-Proof Timing Guard (v2.16.0 Section F.4): Monotonic fallback + challenge refresh
+      const mountPerf = typeof performance !== 'undefined' ? performance.now() : 0;
+      const challengeInput = document.getElementById('login_challenge');
+      const elapsedInput = document.getElementById('client_elapsed_ms');
+      const loginForm = document.querySelector('form.login-card');
+      const refreshChallenge = async () => {
+        if (!challengeInput) return;
+        try {
+          const res = await fetch('{% url "login_challenge" %}', { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.challenge_token) challengeInput.value = data.challenge_token;
+          }
+        } catch (_) {}
+      };
+      if (challengeInput && !challengeInput.value) {
+        refreshChallenge();
+      }
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) refreshChallenge();
+      });
+      if (loginForm && elapsedInput) {
+        loginForm.addEventListener('submit', () => {
+          elapsedInput.value = String(
+            typeof performance !== 'undefined' ? Math.max(0, Math.round(performance.now() - mountPerf)) : 500
+          );
+        });
       }
       const password = document.getElementById('id_password');
       const toggle = document.getElementById('password-visibility-toggle');

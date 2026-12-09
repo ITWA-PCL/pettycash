@@ -61,6 +61,7 @@ class SystemSettingsForm(forms.ModelForm):
             "ad_secret_key", "ad_origin_ip", "ad_enabled",
             "ciam_base_url", "ciam_client_id", "ciam_client_secret", "ciam_m2m_key", "ciam_sso_enabled",
             "ciam_break_glass_active", "ciam_auto_provision_group",
+            "ciam_session_ttl_minutes", "ciam_idle_timeout_minutes", "ciam_idle_warning_seconds",
             "maintenance_mode", "maintenance_message",
         )
         labels = {
@@ -76,6 +77,9 @@ class SystemSettingsForm(forms.ModelForm):
             "ciam_sso_enabled": "เปิดใช้งาน Central IAM Single Sign-On (SSO)",
             "ciam_break_glass_active": "เปิดโหมดฉุกเฉิน Break-Glass (บังคับรหัสผ่านตรง)",
             "ciam_auto_provision_group": "กลุ่มสิทธิ์เริ่มต้นสำหรับพนักงานใหม่ (Auto-Provision)",
+            "ciam_session_ttl_minutes": "อายุสูงสุดของเซสชัน (นาที)",
+            "ciam_idle_timeout_minutes": "ตัดเซสชันเมื่อไม่มีการใช้งาน (นาที)",
+            "ciam_idle_warning_seconds": "แจ้งเตือนก่อนตัดเซสชัน (วินาที)",
             "maintenance_mode": "เปิดโหมดปรับปรุงระบบ", "maintenance_message": "ข้อความแจ้งผู้ใช้งาน",
         }
         widgets = {
@@ -85,6 +89,9 @@ class SystemSettingsForm(forms.ModelForm):
             "daily_reminder_time": forms.TimeInput(format="%H:%M", attrs={"type": "time"}),
             "auto_receive_after_days": forms.NumberInput(attrs={"min": "1", "max": "365", "step": "1"}),
             "petty_receive_after_days": forms.NumberInput(attrs={"min": "1", "max": "365", "step": "1"}),
+            "ciam_session_ttl_minutes": forms.NumberInput(attrs={"min": "15", "max": "1440", "step": "1"}),
+            "ciam_idle_timeout_minutes": forms.NumberInput(attrs={"min": "5", "max": "1440", "step": "1"}),
+            "ciam_idle_warning_seconds": forms.NumberInput(attrs={"min": "10", "max": "300", "step": "1"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -118,6 +125,9 @@ class SystemSettingsForm(forms.ModelForm):
         self.fields["log_retention_days"].help_text = "ลบเฉพาะประวัติการใช้งานและการแจ้งเตือนที่เก่ากว่ากำหนด ไม่กระทบคำขอและเอกสาร"
         self.fields["auto_receive_after_days"].help_text = "เริ่มนับจากเวลาที่บัญชีจ่ายเงินยืม; ครบกำหนดแล้วส่งต่อไปรอเคลียร์"
         self.fields["petty_receive_after_days"].help_text = "เริ่มนับจากเวลาที่บัญชีจ่ายเงินสดย่อย; ครบกำหนดแล้วปิดรายการ"
+        self.fields["ciam_session_ttl_minutes"].help_text = "Hard Limit สูงสุดต่อการเข้าสู่ระบบ 1 ครั้ง (ค่าแนะนำ 480 นาที / 8 ชม.)"
+        self.fields["ciam_idle_timeout_minutes"].help_text = "ระยะเวลาไม่มีการใช้งานก่อนตัดเซสชันอัตโนมัติ (ค่าแนะนำ ISO 27001: 30 นาที)"
+        self.fields["ciam_idle_warning_seconds"].help_text = "นับถอยหลังเตือนก่อนตัดเซสชัน (ค่าแนะนำ 60 วินาที)"
         for name, label in (("head_office_document_prefix", "รหัสเอกสารสำนักงานใหญ่"), ("branch_document_prefix", "รหัสเอกสารกาญจนบุรี")):
             self.fields[name].label = label
             self.fields[name].help_text = "ภาษาอังกฤษหรือตัวเลขไม่เกิน 12 ตัว มีผลเฉพาะเอกสารที่ออกเลขใหม่"

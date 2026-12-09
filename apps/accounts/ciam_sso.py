@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import secrets
+import time
 from typing import Optional, Tuple
 from urllib.parse import urlencode
 
@@ -95,6 +96,7 @@ def exchange_code_and_login(
             message=msg,
             details={"error": "SSODisabledOrBreakGlassActive"},
             triggered_by="system:ciam",
+            request=request,
         )
         return None, msg
 
@@ -109,6 +111,7 @@ def exchange_code_and_login(
             message="SSO State Validation Failed",
             details={"reason": "StateMismatchOrExpired", "has_saved_state": bool(saved_state)},
             triggered_by="system:ciam",
+            request=request,
         )
         return None, msg
 
@@ -123,6 +126,7 @@ def exchange_code_and_login(
             message="PKCE Verifier missing from session",
             details={"reason": "MissingSessionVerifier"},
             triggered_by="system:ciam",
+            request=request,
         )
         return None, msg
     verifier = saved_verifier
@@ -154,6 +158,7 @@ def exchange_code_and_login(
                 message=err_msg,
                 details={"error": "TokenExchangeFailed", "status_code": res.status_code},
                 triggered_by="system:ciam",
+                request=request,
             )
             return None, "การแลกเปลี่ยนรหัสยืนยันตัวตนกับ Central IAM ล้มเหลว"
 
@@ -186,6 +191,7 @@ def exchange_code_and_login(
             message=err_msg,
             details={"error": "JwtVerificationError", "exception": str(exc)},
             triggered_by="system:ciam",
+            request=request,
         )
         return None, err_msg
 
@@ -237,6 +243,7 @@ def exchange_code_and_login(
                         "existing_sub": candidate.ciam_sub,
                     },
                     triggered_by=f"user:{username}",
+                    request=request,
                 )
                 return None, msg
 
@@ -257,6 +264,7 @@ def exchange_code_and_login(
                 message=msg,
                 details={"username": username, "ciam_sub": ciam_sub, "reason": "is_active is false"},
                 triggered_by=f"user:{username}",
+                request=request,
             )
             return None, msg
 
@@ -317,19 +325,19 @@ def exchange_code_and_login(
                 "claims": claims,
             },
             triggered_by="system:ciam",
+            request=request,
         )
 
     # 5. Log in user and record success
     login(request, user)
+    now_ts = int(time.time())
+    request.session["session_started_at"] = now_ts
+    request.session["last_activity_at"] = now_ts
     request.session["auth_provider"] = "ciam_sso"
     request.session["ciam_portal_url"] = f"{base_url}/portal"
 
-    raw_xff = request.META.get("HTTP_X_FORWARDED_FOR") or ""
-    browser_ip = (
-        raw_xff.split(",")[0].strip()
-        if isinstance(raw_xff, str) and raw_xff.strip()
-        else (request.META.get("REMOTE_ADDR") or "127.0.0.1")
-    )
+    from apps.accounts.bot_defense import extract_client_ip
+    browser_ip = extract_client_ip(request)
 
     record_transaction_log(
         category="ciam_sso",
@@ -347,6 +355,7 @@ def exchange_code_and_login(
             "auth_method": "sso_oidc",
         },
         triggered_by=f"user:{username}",
+        ip_address=ciam_origin_ip,
     )
 
     log_event(user, 'LOGIN_SSO', user.username, 'เข้าสู่ระบบผ่าน Central IAM SSO')
