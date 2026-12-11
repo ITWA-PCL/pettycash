@@ -48,6 +48,7 @@ class BudgetForm(forms.ModelForm):
 class SystemSettingsForm(forms.ModelForm):
     integration_names = ('public_base_url', 'ad_gateway_url', 'ad_app_id', 'ad_secret_key', 'ad_origin_ip',
                          'telegram_bot_token', 'telegram_group_chat_id', 'telegram_webhook_secret',
+                         'line_enabled', 'line_channel_access_token', 'line_channel_secret',
                          'ciam_base_url', 'ciam_client_id', 'ciam_client_secret', 'ciam_m2m_key', 'ciam_auto_provision_group')
 
     class Meta:
@@ -105,6 +106,14 @@ class SystemSettingsForm(forms.ModelForm):
             'telegram_webhook_secret': 'Telegram Webhook Secret'}
         for name, label in labels.items():
             self.fields[name].label = label
+        self.fields['line_enabled'].label = 'เปิดใช้งาน LINE สำหรับผู้อนุมัติที่เลือกช่องทาง LINE'
+        self.initial['line_enabled'] = self.instance.line_enabled
+        self.fields['line_channel_access_token'].label = 'LINE Channel Access Token'
+        self.fields['line_channel_secret'].label = 'LINE Channel Secret'
+        for name in ('line_channel_access_token', 'line_channel_secret'):
+            self.fields[name].required = False
+            self.fields[name].widget = forms.PasswordInput(render_value=False, attrs={'autocomplete': 'new-password'})
+            self.fields[name].help_text = ('ตั้งค่าไว้แล้ว · ' if getattr(self.instance, name) else '') + 'เว้นว่างเพื่อเก็บค่าเดิม'
         self.initial['public_base_url'] = self.instance.public_base_url or settings.PUBLIC_BASE_URL or 'https://pettycash.windowasia.com'
         for name, env_name in (('ad_gateway_url', 'AD_GATEWAY_URL'), ('ad_app_id', 'AD_APP_ID'), ('ad_origin_ip', 'AD_ORIGIN_IP')):
             self.initial[name] = getattr(self.instance, name) or getattr(settings, env_name, '')
@@ -119,6 +128,7 @@ class SystemSettingsForm(forms.ModelForm):
             self.fields[name].help_text = ('ตั้งค่าไว้แล้ว · ' if configured else '') + 'เว้นว่างเพื่อเก็บค่าเดิม; ใส่ค่าใหม่เมื่อต้องการเปลี่ยน'
         from apps.accounts.models import User
         self.fields["cfo"].queryset = User.objects.filter(is_active=True).order_by("first_name", "username")
+        self.fields['cfo'].label_from_instance = lambda user: user.name_with_position
         self.fields["cfo"].help_text = "เลือก CFO 1 คน ผู้รับทราบทุกคำขอ และร่วมอนุมัติกรณียอดเกินเกณฑ์หรือผู้ขอเป็น Manager ขึ้นไป"
         self.fields["ad_secret_key"].required = False
         self.fields["daily_reminder_time"].help_text = "ระบบจะตรวจทุก 5 นาที และส่งหนึ่งครั้งต่อวันหลังเวลานี้"
@@ -143,6 +153,10 @@ class SystemSettingsForm(forms.ModelForm):
         cleaned = super().clean()
         if cleaned.get("head_office_document_prefix") and cleaned.get("head_office_document_prefix") == cleaned.get("branch_document_prefix"):
             self.add_error("branch_document_prefix", "รหัสเอกสารกาญจนบุรีต้องต่างจากสำนักงานใหญ่")
+        if cleaned.get('line_enabled'):
+            for name in ('line_channel_access_token', 'line_channel_secret'):
+                if not (cleaned.get(name) or getattr(self.instance, name, '')):
+                    self.add_error(name, 'กรุณากรอกค่านี้ก่อนเปิดใช้งาน LINE')
         return cleaned
 
     @property
@@ -179,7 +193,7 @@ class SystemSettingsForm(forms.ModelForm):
         previous = type(self.instance).objects.get(pk=self.instance.pk) if self.instance.pk else None
         for name in self.integration_names:
             value = self.cleaned_data.get(name, '')
-            if name in ('ad_secret_key', 'telegram_bot_token', 'telegram_webhook_secret', 'ciam_client_secret', 'ciam_m2m_key') and not value and previous:
+            if name in ('ad_secret_key', 'telegram_bot_token', 'telegram_webhook_secret', 'ciam_client_secret', 'ciam_m2m_key', 'line_channel_access_token', 'line_channel_secret') and not value and previous:
                 value = getattr(previous, name)
             setattr(self.instance, name, value)
         return super().save(commit)

@@ -10,11 +10,12 @@
     <a class="button button-secondary button-compact" href="{% url 'admin_operations' %}">ศูนย์ควบคุมผู้ดูแล</a>
   </div>
 </section>
+<section class="card user-form-card"><div class="settings-section-heading"><div><h2>สรุปงานค้างทางอีเมล</h2><p class="muted">ตั้งค่า SMTP ผู้รับ เวลา และส่งอีเมลทดสอบ แจ้งเตือนรายวันใช้อีเมลแทน Telegram / LINE</p></div><a class="button button-secondary button-compact" href="{% url 'email_settings' %}">ตั้งค่าอีเมล</a></div></section>
 <form method="post" data-confirm="ยืนยันบันทึกการตั้งค่าระบบ? การเปลี่ยนแปลงจะมีผลกับการใช้งานใหม่ทันที">
-  {% csrf_token %}
+  {% csrf_token %}{{ form.daily_reminder_time.as_hidden }}
   <section class="card user-form-card"><h2>กฎการดำเนินงาน</h2>
     <div class="form-grid">
-      {% for field in form %}{% if field.name not in form.integration_names and field.name != 'ad_enabled' and field.name != 'ciam_enabled' and field.name != 'ciam_sso_enabled' and field.name != 'ciam_break_glass_active' and field.name != 'ciam_session_ttl_minutes' and field.name != 'ciam_idle_timeout_minutes' and field.name != 'ciam_idle_warning_seconds' and field.name != 'telegram_enabled' and field.name != 'require_signature_on_first_login' and field.name != 'claim_print_enabled' and field.name != 'auto_receive_enabled' and field.name != 'auto_receive_after_days' and field.name != 'petty_receive_after_days' and field.name != 'maintenance_mode' and field.name != 'maintenance_message' and field.name != 'log_retention_days' %}
+      {% for field in form %}{% if field.name not in form.integration_names and field.name != 'ad_enabled' and field.name != 'ciam_enabled' and field.name != 'ciam_sso_enabled' and field.name != 'ciam_break_glass_active' and field.name != 'ciam_session_ttl_minutes' and field.name != 'ciam_idle_timeout_minutes' and field.name != 'ciam_idle_warning_seconds' and field.name != 'telegram_enabled' and field.name != 'require_signature_on_first_login' and field.name != 'claim_print_enabled' and field.name != 'auto_receive_enabled' and field.name != 'auto_receive_after_days' and field.name != 'petty_receive_after_days' and field.name != 'maintenance_mode' and field.name != 'maintenance_message' and field.name != 'log_retention_days' and field.name != 'daily_reminder_time' %}
       <div class="form-field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>
       {% endif %}{% endfor %}
     </div>
@@ -43,6 +44,7 @@
     <div class="settings-webhook-connect"><div><strong>เชื่อมต่อปุ่มตอบกลับ</strong><small>บันทึกค่าก่อน แล้วกดเชื่อมต่อ Webhook กับเว็บนี้</small>{% if webhook_url %}<small class="webhook-address">{{ webhook_url }}</small>{% endif %}</div><button class="button button-secondary button-compact" type="submit" form="telegram-webhook-form">เชื่อมต่อ Webhook</button></div>
     <button class="button button-primary button-compact settings-save" type="submit">บันทึกการตั้งค่า</button>
   </section>
+  {% include 'core/_line_settings.html' %}
   <section class="card user-form-card settings-connection-card" id="settings-ciam">
     <div class="settings-section-heading">
       <div>

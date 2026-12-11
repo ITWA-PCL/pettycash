@@ -61,3 +61,13 @@ erDiagram
 | **F (Bot)** | `GET /api/v1/auth/login-challenge` | Public (`no-store`) | - |
 | **H (Session)** | `POST /api/auth/session/keepalive/` | Authenticated session | `X-Session-Expired` on 401 |
 | **I (Blueprint)** | `GET /api/v1/system/blueprint`, `GET /api/v1/system/blueprint/export` | `SUPER_ADMIN` (`403` otherwise) | `framework_version: 2.16.0` |
+
+## 5. ข้อมูลช่องทางแจ้งเตือนและ migration รวม (11 ธันวาคม 2026)
+
+- `User`: เพิ่ม `notification_channel` (default TELEGRAM), `line_user_id` (nullable unique), `job_title` ไม่บังคับ ใช้แสดงตำแหน่งเท่านั้น ไม่ยกระดับ role หรือเปลี่ยน `position_level` ระดับ MANAGER แสดงภาษาไทยเป็นผู้จัดการ
+- `LineContact`: unique(bot_key, line_user_id), display name, follow/unfollow และ event timestamp; bot_key hash จาก secret ปัจจุบัน แอดมินผูกด้วยการเลือก ไม่ให้สิทธิ์ผู้เพิ่มเพื่อนเอง
+- `LineApprovalPrompt`: token ผูก claim/actor/LINE identity/context; `LineWebhookReceipt`: event id unique กัน webhook ซ้ำ
+- `SystemSettings`: เพิ่ม LINE enable/credentials และ SMTP enable (default false), personal enable (default true ภายใต้สวิตช์หลัก), recipients/host/port/security/username/encrypted password/from/heartbeat ใช้ `daily_reminder_time` เดิมร่วมกัน
+- `EmailDigestRun`: run_date unique, status/counts/attempt/finish/missing_email_users; `EmailDigestDelivery`: unique(run,email,scope), sent_at/error_code; scope SUMMARY หรือ USER:id ไม่เปิดข้อมูลข้ามผู้รับ
+- Admin เท่านั้นแก้ตั้งค่า/ดูสรุปรวม/preview ของผู้อื่น/ส่งทดสอบ ส่วนการเปิดลิงก์คำขอจากอีเมลยังต้อง login และผ่านสิทธิ์คำขอเดิม ผู้ไม่มีอีเมลไม่ fallback ไปส่งให้บัญชีอื่น
+- Migration: accounts0016–0018, claims0029, core0030_LINE–0033 และ `core0034_merge_ciam_line_smtp` เชื่อมใบ CIAM `0030_ciam_v216_idle_timeout_and_log_ip` กับใบงาน LINE/SMTP ไม่ลบข้อมูลหรือเขียนทับ migration ที่ VPS ใช้แล้ว ใช้ฐาน VPS เดิม `migrate --noinput`

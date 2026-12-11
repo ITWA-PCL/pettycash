@@ -1,0 +1,17 @@
+WA Petty Cash
+{{ generated_at|date:'d/m/Y H:i' }} น.
+{% if is_test %}[ทดสอบ] สรุปตัวอย่าง ไม่ถือเป็นการส่งรายวัน{% endif %}
+{% if personal %}สวัสดี {{ recipient_name }}
+คุณมีงานค้างที่รอให้ดำเนินการ {{ total }} รายการ{% else %}สรุปงานค้างทั้งหมด {{ total }} รายการ{% endif %}
+{% for status, count in counts %}• {{ status }}: {{ count }} รายการ
+{% empty %}ไม่มีงานค้างในระบบ
+{% endfor %}
+{% for row in rows %}{{ row.document }} · {{ row.requester }}
+วันที่ {{ row.date|date:'d/m/Y' }} · {{ row.status }}
+{{ row.purpose }} · ยอดขอ {{ row.amount }} บาท
+{% if row.url %}{{ row.url }}{% endif %}
+
+{% endfor %}{% if remaining %}ยังมีอีก {{ remaining }} รายการ ดูทั้งหมดบนเว็บ
+{% endif %}{{ list_url }}
+
+อีเมลนี้เป็นสรุปงานค้าง ไม่ใช่คำสั่งอนุมัติ การเปิดคำขอต้องเข้าสู่ระบบและมีสิทธิ์ตามปกติ

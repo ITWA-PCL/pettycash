@@ -434,6 +434,23 @@ class TelegramCallbackReceipt(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class LineApprovalPrompt(models.Model):
+    token = models.UUIDField(default=uuid4, unique=True, editable=False)
+    claim_request = models.ForeignKey(ClaimRequest, on_delete=models.CASCADE, related_name='line_approval_prompts')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    line_user_id = models.CharField(max_length=33)
+    context = models.CharField(max_length=160)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('claim_request', 'actor', 'line_user_id', 'context'), name='unique_line_approval_prompt')]
+
+
+class LineWebhookReceipt(models.Model):
+    event_id = models.CharField(max_length=200, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ClaimApproval(models.Model):
     class Action(models.TextChoices):
         SUBMITTED = "SUBMITTED", "ส่งอนุมัติ"

@@ -63,17 +63,27 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    DRAFT["DRAFT (แบบร่าง)"] -->|"Submit + Expense Month Check"| SUP["PENDING_SUPERVISOR"]
-    SUP -->|"Approve"| EXEC{"Amount > threshold or Manager?"}
-    EXEC -->|"Yes"| EX["PENDING_EXECUTIVE"]
-    EXEC -->|"No"| ACC["PENDING_ACCOUNTING"]
-    EX -->|"Approve"| ACC
-    ACC -->|"Approve"| CFO{"CFO Approval Needed?"}
-    CFO -->|"Yes"| CFOW["PENDING_CFO"]
-    CFO -->|"No"| PAY["APPROVED (รอจ่ายเงิน)"]
-    CFOW -->|"Approve"| PAY
+    DRAFT["DRAFT (แบบร่าง)"] -->|"Submit + Expense Month Check"| BUD{"Other Budget owners?"}
+    BUD -->|"Yes"| BUDWAIT["PENDING_BUDGET_APPROVAL (ทุกฝ่ายที่เกี่ยวข้อง)"]
+    BUDWAIT -->|"All approved"| SUP["PENDING_SUPERVISOR"]
+    BUD -->|"No"| SUP
+    SUP -->|"Approve"| ACC["PENDING_ACCOUNTING: Accounting Manager"]
+    EX["PENDING_EXECUTIVE (legacy)"] -->|"Approve"| ACC
+    ACC -->|"Accounting approved"| CFO{"CFO Approval Needed?"}
+    CFO -->|"Yes"| CFOW["PENDING_ACCOUNTING: CFO"]
+    CFO -->|"No"| PAY["PENDING_PAYMENT (CFO รับทราบแยก)"]
+    CFOW -->|"CFO approved"| PAY
     PAY -->|"Pay + Slip"| PAID["PAID (รอยืนยันรับเงิน)"]
     PAID -->|"Confirm / Auto-Receive"| FIN{"Request Type?"}
     FIN -->|"PETTY_CASH"| DONE["COMPLETED"]
     FIN -->|"ADVANCE / BORROW"| CLR["PENDING_CLEARANCE -> COMPLETED"]
 ```
+
+## 5. LINE Approval และอีเมลงานค้างรายวัน
+
+- เลือกช่องทาง LINE หรือ Telegram รายผู้ใช้ ใช้ actor/รอบคำขอ/สิทธิ์เดิม ไม่ทำให้ถึง CFO ก่อน ผจก.บัญชี ทั้งเงินต้นและส่วนต่าง
+- LINE ขออนุมัติแสดง WA Petty Cash, วันเวลา ค.ศ., ผู้ขอพร้อม `job_title` (ว่างใช้ระดับเดิม), เลขที่, วัตถุประสงค์, ยอด และประเภท ไม่มีปุ่มดูเว็บ เหลือคำสั่งตามสิทธิ์เดิม เมนูส่งกลับ/ไม่อนุมัติเลือกเหตุผลและย้อนกลับได้ ผลสำเร็จตอบสั้นโดยไม่แก้หรือลบการ์ดเก่า และกันกดซ้ำ
+- อีเมลรายวันส่งเฉพาะงานของผู้รับที่มีอีเมลถูกต้องในโปรไฟล์และยัง active รวมทุกงานของคนเดียวเป็นฉบับเดียวต่อวัน ไม่มีงานไม่ส่ง เจ้าของ Budget เห็นเฉพาะงานและยอดที่ตนต้องอนุมัติ CFO รับทราบใช้ป้ายแยก แม้ใบปิดแล้วแต่ยังค้างรับทราบ
+- ผู้รับสรุปรวมเพิ่มเติมเป็นตัวเลือกแอดมินกำหนด ส่งอีก scope แยกจากรายบุคคล ถ้าไม่มีอีเมล/อีเมลผิด จะแสดงชื่อในผลรอบส่งให้แก้ ไม่มีการส่งแทนไปหาคนอื่น
+- ใช้วัน/เวลาประเทศไทย เก็บผลแยกผู้รับและล็อกวันส่ง ผู้รับสำเร็จแล้วไม่ส่งซ้ำเมื่อ retry หรือ `--force`; คนที่ล้มเหลว/แก้อีเมลใหม่ลองใหม่ได้ในรอบตรวจถัดไป การทดสอบส่งอีเมลหนึ่งคนไม่กินรอบรายวัน
+- ประวัติแสดงล่าสุดบนสุดโดยไม่เปลี่ยนลำดับข้อมูลที่ business logic ใช้ วันที่เต็มแสดง dd/mm/yyyy ค.ศ.; งวดค่าใช้จ่ายยังเดือน/ปีแบบเดิม

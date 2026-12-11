@@ -5,7 +5,7 @@
   <p><strong>ยอดสะสมที่ใช้อนุมัติรอบนี้: {{ claim.exposure_total|floatformat:2 }} บาท</strong></p>
   {% for reference in claim.approval_references %}
   <details class="exposure-reference">
-    <summary><strong>{{ reference.document }}</strong><span>{{ reference.date }} · {{ reference.basis }}</span><strong>{{ reference.amount|floatformat:2 }} บาท</strong></summary>
+    <summary><strong>{{ reference.document }}</strong><span>{{ reference.date_display|default:"-" }} · {{ reference.basis }}</span><strong>{{ reference.amount|floatformat:2 }} บาท</strong></summary>
     {% if reference.source %}
     <div class="exposure-reference-body">
       <p><strong>วัตถุประสงค์:</strong> {{ reference.source.purpose }} · <strong>สถานะล่าสุด:</strong> {{ reference.source.workflow_status_display }}</p>

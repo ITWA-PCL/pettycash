@@ -44,6 +44,7 @@ class ClaimRequestForm(forms.ModelForm):
         )
         eligible_supervisors = User.objects.filter(groups__name=SUPERVISOR_APPROVER, is_active=True).exclude(pk=requester.pk).distinct()
         self.fields["supervisor"].queryset = eligible_supervisors.order_by("first_name", "username")
+        self.fields['supervisor'].label_from_instance = lambda user: user.name_with_position
         if not self.instance.pk:
             self.initial["request_type"] = ""
             # Use the approver configured in the user's profile as the default,

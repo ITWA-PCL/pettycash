@@ -23,8 +23,8 @@ class TelegramNotificationTests(TestCase):
         self.assertTrue(send_telegram_notification(self.user, "มีคำขอรออนุมัติ", "กรุณาตรวจสอบ", "/claims/1/"))
         self.assertEqual(post.call_args.kwargs["json"]["chat_id"], "123456789")
         self.assertEqual(post.call_args.kwargs["json"]["parse_mode"], "HTML")
-        self.assertIn("Petty Cash System", post.call_args.kwargs["json"]["text"])
-        self.assertIn(f"วันที่ {timezone.localdate():%d/%m}/{timezone.localdate().year + 543} เวลา ", post.call_args.kwargs["json"]["text"])
+        self.assertIn("WA Petty Cash", post.call_args.kwargs["json"]["text"])
+        self.assertIn(f"วันที่ {timezone.localdate():%d/%m/%Y} เวลา ", post.call_args.kwargs["json"]["text"])
         self.assertIn('href="https://pettycash.example/claims/1/"', post.call_args.kwargs["json"]["text"])
         self.assertIn("เปิดรายละเอียดคำขอ", post.call_args.kwargs["json"]["text"])
 

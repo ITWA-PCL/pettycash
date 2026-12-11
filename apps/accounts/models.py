@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 
@@ -13,9 +14,13 @@ def signature_upload_path(instance: "User", filename: str) -> str:
 
 
 class User(AbstractUser):
+    class NotificationChannel(models.TextChoices):
+        TELEGRAM = 'TELEGRAM', 'Telegram'
+        LINE = 'LINE', 'LINE (สำหรับ CEO)'
+
     class PositionLevel(models.TextChoices):
         EMPLOYEE = "EMPLOYEE", "พนักงาน"
-        MANAGER = "MANAGER", "Manager"
+        MANAGER = "MANAGER", "ผู้จัดการ"
         EXECUTIVE = "EXECUTIVE", "ผู้บริหาร"
 
     class ThemePreference(models.TextChoices):
@@ -35,6 +40,8 @@ class User(AbstractUser):
     is_ad_auth = models.BooleanField(default=False, verbose_name="อนุญาต AD Authentication")
     business_unit = models.CharField(max_length=150, blank=True)
     position_level = models.CharField(max_length=12, choices=PositionLevel.choices, default=PositionLevel.EMPLOYEE)
+    job_title = models.CharField(max_length=150, blank=True, verbose_name='ชื่อตำแหน่ง',
+                                help_text='เช่น COO, CFO หรือชื่อหน้าที่งาน ใช้แสดงข้อมูลเท่านั้น')
     department = models.CharField(max_length=150, blank=True)
     work_location = models.CharField(max_length=10, choices=WorkLocation.choices, default=WorkLocation.HEAD_OFFICE)
     work_location_other = models.CharField(max_length=150, blank=True)
@@ -55,6 +62,9 @@ class User(AbstractUser):
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_requesters"
     )
     telegram_user_id = models.CharField(max_length=32, null=True, blank=True)
+    notification_channel = models.CharField(max_length=12, choices=NotificationChannel.choices, default=NotificationChannel.TELEGRAM)
+    line_user_id = models.CharField(max_length=33, blank=True, null=True, unique=True,
+        validators=[RegexValidator(r'^U[0-9a-f]{32}$', 'LINE User ID ต้องขึ้นต้นด้วย U และตามด้วยตัวเลขหรือตัวอักษร a–f จำนวน 32 ตัว')])
     alternate_payer = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL,
         related_name="alternate_payment_requesters", verbose_name="ผู้จ่ายสำรองเมื่อเบิกเอง",
@@ -144,6 +154,10 @@ class User(AbstractUser):
     @property
     def has_signature(self) -> bool:
         return bool(self.signature)
+
+    @property
+    def name_with_position(self):
+        return f'{self.get_full_name() or self.username} ({self.get_position_level_display()})'
 
     def has_role(self, role_name: str) -> bool:
         """Return whether this user has a business role or is a Django superuser."""
