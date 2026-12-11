@@ -32,6 +32,7 @@ from apps.core.models import Budget, Notification, TelegramWebhookCheck
 from apps.core.audit import log_event
 from apps.core.pagination import paginate
 from apps.core.system_settings import get_system_settings
+from apps.core.dates import display_date, parse_user_date
 from apps.core.telegram import (
     answer_telegram_callback,
     build_telegram_text,
@@ -83,7 +84,7 @@ def claim_item_choices(requester):
     return {
         "budget_options": list(Budget.objects.exclude(department="").values("department", "name").order_by("department", "name")),
         "budget_manager_options": [
-            {"department": user.department, "id": user.pk, "name": user.get_full_name() or user.username}
+            {"department": user.department, "id": user.pk, "name": user.name_with_position}
             for user in User.objects.filter(is_active=True, position_level=User.PositionLevel.MANAGER).exclude(pk=requester.pk).exclude(department="").order_by("department", "first_name", "username")
         ],
         "requester_department": requester.department,
@@ -456,10 +457,17 @@ def notify(user, title, message, claim, cfo_ack_stage=None):
         f"สถานะ: {claim.workflow_status_display}"
     )
     reply_markup = telegram_acknowledgement_keyboard(claim, cfo_ack_stage) if cfo_ack_stage else (telegram_action_keyboard(claim, actor=user) if claim.can_approve(user) or (claim.status == ClaimRequest.Status.PENDING_PAYMENT and claim.accountant_id == user.id) or (claim.status == ClaimRequest.Status.PAID and claim.requester_id == user.id) else None)
+    if user.notification_channel == 'LINE':
+        from apps.core.line import claim_summary, send_notification
+        compact = claim.can_approve(user) and not cfo_ack_stage
+        line_message = claim_summary(claim, amount_label=amount_label, amount=requested_amount) if compact else telegram_message
+        send_notification(user, 'มีคำขอรอดำเนินการ' if compact else title,
+            line_message, claim, link, reply_markup, status_icon, compact=compact)
     parts = telegram_message_parts(telegram_message)
     for index, part in enumerate(parts, 1):
         part_title = title if len(parts) == 1 else f'{title} ({index}/{len(parts)})'
-        send_telegram_notification(user, part_title, part, link, reply_markup if index == len(parts) else None, status_icon)
+        if user.notification_channel != 'LINE':
+            send_telegram_notification(user, part_title, part, link, reply_markup if index == len(parts) else None, status_icon)
         send_telegram_group_notification(part_title, part, link, status_icon)
 
 
@@ -876,8 +884,8 @@ def filtered_claims(request):
         selected_status = ""
     search_query = request.GET.get("q", "").strip()
     work_location = request.GET.get("work_location", "")
-    date_from = request.GET.get("date_from", "")
-    date_to = request.GET.get("date_to", "")
+    date_from = display_date(request.GET.get("date_from", ""))
+    date_to = display_date(request.GET.get("date_to", ""))
     if search_query:
         claims = claims.filter(
             Q(document_number__icontains=search_query)
@@ -891,9 +899,9 @@ def filtered_claims(request):
     else:
         work_location = ""
     if date_from:
-        claims = claims.filter(request_date__gte=date_from)
+        claims = claims.filter(request_date__gte=parse_user_date(date_from))
     if date_to:
-        claims = claims.filter(request_date__lte=date_to)
+        claims = claims.filter(request_date__lte=parse_user_date(date_to))
     return claims, {
         "only_mine": only_mine,
         "selected_scope": selected_scope,
@@ -1041,6 +1049,7 @@ def claim_detail(request, claim_id):
     can_view_payments = can_view_claim_payments(request.user, claim)
     receipt_after_days = claim.receipt_wait_days(configuration)
     cfo_ack_stage = next((stage for stage in ("excess", "initial") if claim.can_cfo_acknowledge(request.user, stage)), None)
+    claim.display_history = sorted(claim.approval_records.all(), key=lambda record: (record.created_at, record.pk), reverse=True)
     return render(request, "claims/claim_detail.html", {"claim": claim, "can_approve": can_approve, "can_pay": can_pay, "can_correct_requested": can_correct_requested, "can_confirm_receipt": can_confirm_receipt, "can_submit_clearance": can_submit_clearance, "can_complete": False, "can_review_clearance": can_complete, "can_correct_actual": can_correct_actual, "can_cancel_after_refund": can_cancel_after_refund, "can_print": can_print, "can_view_actual": can_view_actual, "can_view_payments": can_view_payments, "settlement_amount": claim.settlement_amount, "has_excess": claim.has_excess, "cfo_ack_stage": cfo_ack_stage, "max_attachment_count": max_attachment_count, "remaining_attachment_slots": max(0, max_attachment_count - claim.attachments.count()), "auto_receive_enabled": configuration.auto_receive_enabled, "receipt_after_days": receipt_after_days})
 
 
@@ -1771,8 +1780,8 @@ def approval_queue(request):
         )
     search_query = request.GET.get("q", "").strip()
     selected_status = request.GET.get("status", "")
-    date_from = request.GET.get("date_from", "")
-    date_to = request.GET.get("date_to", "")
+    date_from = display_date(request.GET.get("date_from", ""))
+    date_to = display_date(request.GET.get("date_to", ""))
     allowed_statuses = set(claims.values_list("status", flat=True).distinct())
     if selected_status not in allowed_statuses:
         selected_status = ""
@@ -1787,9 +1796,9 @@ def approval_queue(request):
     if selected_status:
         claims = claims.filter(status=selected_status)
     if date_from:
-        claims = claims.filter(request_date__gte=date_from)
+        claims = claims.filter(request_date__gte=parse_user_date(date_from))
     if date_to:
-        claims = claims.filter(request_date__lte=date_to)
+        claims = claims.filter(request_date__lte=parse_user_date(date_to))
     claims, page_obj, page_size, query_params = paginate(request, claims.order_by("-updated_at"))
     return render(request, "claims/approval_queue.html", {
         "claims": claims, "page_obj": page_obj, "page_size": page_size, "query_params": query_params,

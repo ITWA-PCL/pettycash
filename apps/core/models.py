@@ -1,10 +1,12 @@
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
+from django.utils import timezone
 from .secret_fields import SecretTextField
 
 
 AUDIT_ACTION_LABELS = {
+    'UPDATE_EMAIL_SETTINGS': 'แก้ไขการตั้งค่าอีเมล', 'TEST_EMAIL': 'ส่งอีเมลทดสอบ', 'DAILY_EMAIL_DIGEST': 'ส่งสรุปงานค้างทางอีเมล',
     "CORRECT_REQUESTED": "บัญชีแก้ยอดก่อนจ่าย",
     "LOGIN_LOCAL": "เข้าสู่ระบบ (บัญชีภายใน)", "LOGIN_AD": "เข้าสู่ระบบ (Active Directory)", "LOGIN_SSO": "เข้าสู่ระบบ (SSO)",
     "CREATE_USER": "สร้างผู้ใช้", "UPDATE_USER": "แก้ไขผู้ใช้", "ENABLE_USER": "เปิดใช้งานผู้ใช้", "DISABLE_USER": "ปิดใช้งานผู้ใช้", "DELETE_USER": "ลบผู้ใช้",
@@ -16,6 +18,7 @@ AUDIT_ACTION_LABELS = {
     "UPDATE_SYSTEM_SETTINGS": "แก้ไขการตั้งค่าระบบ", "TEST_DATABASE": "ทดสอบฐานข้อมูล", "TEST_AD": "ทดสอบ AD Gateway", "TEST_TELEGRAM": "ทดสอบ Telegram Bot", "TEST_TELEGRAM_WEBHOOK": "ทดสอบ Telegram Webhook",
     "SET_TELEGRAM_WEBHOOK": "เชื่อมต่อ Telegram Webhook", "TELEGRAM_BOT_STARTED": "เปิดใช้งาน Telegram Bot", "UPDATE_SERVER_CONFIGURATION": "แก้ชุดค่าตั้งต้นเซิร์ฟเวอร์", "EXPORT_SERVER_CONFIGURATION": "ดาวน์โหลดชุดค่าตั้งต้นเซิร์ฟเวอร์",
     "VIEW_SYSTEM_BLUEPRINT": "เปิดดูเอกสาร System Blueprint", "EXPORT_SYSTEM_BLUEPRINT": "ส่งออกเอกสาร System Blueprint",
+    'LINE_ACTION': 'ดำเนินการผ่าน LINE', 'TEST_LINE': 'ทดสอบการแจ้งเตือน LINE', 'LINE_DEMO': 'ทดสอบปุ่ม LINE', 'LINK_LINE_ACCOUNT': 'ผูกบัญชี LINE',
 }
 
 
@@ -34,12 +37,29 @@ class SystemSettings(models.Model):
     telegram_webhook_secret = SecretTextField(blank=True)
     server_configuration = SecretTextField(blank=True)
     telegram_enabled = models.BooleanField(default=True)
+    line_enabled = models.BooleanField(default=False)
+    line_channel_access_token = SecretTextField(blank=True)
+    line_channel_secret = SecretTextField(blank=True)
     require_signature_on_first_login = models.BooleanField(default=True)
     claim_print_enabled = models.BooleanField(default=True)
     auto_receive_enabled = models.BooleanField(default=True)
     auto_receive_after_days = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(365)])
     petty_receive_after_days = models.PositiveSmallIntegerField(default=3, validators=[MinValueValidator(1), MaxValueValidator(365)])
     daily_reminder_time = models.TimeField(default="08:00")
+    email_digest_enabled = models.BooleanField(default=False)
+    email_digest_personal_enabled = models.BooleanField(default=True)
+    email_digest_recipients = models.TextField(blank=True)
+    smtp_host = models.CharField(max_length=253, blank=True)
+    smtp_port = models.PositiveIntegerField(default=587, validators=[MinValueValidator(1), MaxValueValidator(65535)])
+    smtp_security = models.CharField(max_length=10, default='STARTTLS', choices=[
+        ('STARTTLS', 'TLS / STARTTLS (ทั่วไปใช้ Port 587)'),
+        ('SSL', 'SSL / TLS (ทั่วไปใช้ Port 465)'), ('NONE', 'ไม่เข้ารหัส (สำหรับ Mail Relay ภายใน)'),
+    ])
+    smtp_username = models.CharField(max_length=254, blank=True)
+    smtp_password = SecretTextField(blank=True)
+    smtp_from_email = models.EmailField(blank=True)
+    smtp_from_name = models.CharField(max_length=150, default='WA Petty Cash')
+    email_scheduler_checked_at = models.DateTimeField(null=True, blank=True)
     log_retention_days = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(1)])
     public_base_url = models.URLField(blank=True)
     ad_gateway_url = models.URLField(blank=True)
@@ -96,6 +116,37 @@ class DailyReminderRun(models.Model):
 
     class Meta:
         ordering = ("-run_date",)
+
+
+class EmailDigestRun(models.Model):
+    class Status(models.TextChoices):
+        RUNNING = 'RUNNING', 'กำลังส่ง'
+        SUCCESS = 'SUCCESS', 'ส่งสำเร็จ'
+        PARTIAL = 'PARTIAL', 'ส่งสำเร็จบางส่วน'
+        FAILED = 'FAILED', 'ส่งไม่สำเร็จ'
+
+    run_date = models.DateField(unique=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
+    pending_count = models.PositiveIntegerField(default=0)
+    sent_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    missing_email_users = models.JSONField(default=list, blank=True)
+    last_attempt_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ('-run_date',)
+
+
+class EmailDigestDelivery(models.Model):
+    run = models.ForeignKey(EmailDigestRun, on_delete=models.CASCADE, related_name='deliveries')
+    email = models.EmailField()
+    scope = models.CharField(max_length=40, default='SUMMARY')
+    sent_at = models.DateTimeField(null=True, blank=True)
+    error_code = models.CharField(max_length=50, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('run', 'email', 'scope'), name='unique_digest_delivery')]
 
 
 class TelegramWebhookCheck(models.Model):
@@ -171,6 +222,23 @@ class TelegramBotContact(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=('bot_key', 'telegram_user_id'), name='unique_telegram_bot_contact')]
+
+
+class LineContact(models.Model):
+    bot_key = models.CharField(max_length=64)
+    line_user_id = models.CharField(max_length=33)
+    display_name = models.CharField(max_length=200, blank=True)
+    is_friend = models.BooleanField(default=True)
+    last_event_timestamp = models.BigIntegerField(default=0)
+    first_seen_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('bot_key', 'line_user_id'), name='unique_line_contact')]
+        ordering = ('-last_seen_at', '-pk')
+
+    def __str__(self):
+        return f'{self.display_name or "บัญชี LINE"} · …{self.line_user_id[-6:]}'
 
 
 class TransactionLog(models.Model):

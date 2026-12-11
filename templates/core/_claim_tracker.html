@@ -14,7 +14,7 @@
           {% for step in featured_tracking.steps %}<li class="tracker-step is-{{ step.state }}"{% if step.state == 'current' %} aria-current="step"{% endif %}><span class="tracker-step-dot">{% if step.state == 'done' %}✓{% else %}{{ forloop.counter }}{% endif %}</span><span>{{ step.label }}</span></li>{% endfor %}
         </ol>
       {% endif %}
-      <div class="tracker-meta"><span>อัปเดตล่าสุด {{ featured_tracking.claim.updated_at|date:"d M Y H:i" }}</span><a href="{% url 'claim_detail' featured_tracking.claim.pk %}">รายละเอียดคำขอ →</a></div>
+      <div class="tracker-meta"><span>อัปเดตล่าสุด {{ featured_tracking.claim.updated_at|date:"d/m/Y H:i" }}</span><a href="{% url 'claim_detail' featured_tracking.claim.pk %}">รายละเอียดคำขอ →</a></div>
     </div>
     {% if more_tracking %}<div class="tracker-more" aria-label="คำขออื่นที่กำลังดำเนินการ">{% for item in more_tracking %}<div class="tracker-more-item"><strong>{{ item.claim.document_number|default:"แบบร่าง" }}</strong><span>{{ item.headline }}</span>{% if item.waiting_for %}<small>รอ {{ item.waiting_for }}</small>{% endif %}</div>{% endfor %}</div>{% endif %}
 </section>{% endif %}

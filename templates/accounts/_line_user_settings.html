@@ -1,0 +1,12 @@
+<section class="card user-form-card" id="user-message-channel">
+  <span class="eyebrow">ช่องทางแจ้งเตือน</span><h2>รับแจ้งเตือนและอนุมัติ</h2>
+  <p class="muted">เลือก LINE สำหรับ CEO ที่สะดวกใช้งาน LINE ส่วนผู้ใช้อื่นใช้ Telegram ตามเดิม ไม่เปลี่ยนสายอนุมัติ</p>
+  <div class="form-field"><label for="{{ form.notification_channel.id_for_label }}">{{ form.notification_channel.label }}</label>{{ form.notification_channel }}{{ form.notification_channel.errors }}</div>
+  <div id="user-line-fields">
+    <div class="form-field"><label for="{{ form.line_contact.id_for_label }}">{{ form.line_contact.label }} <span class="required">*</span></label>{{ form.line_contact }}<small>ให้ CEO เพิ่มเพื่อน LINE OA เท่านั้น แล้วเลือกชื่อบัญชีของเขาที่นี่และกดบันทึก ไม่ต้องให้ CEO พิมพ์หรือส่งรหัส คนอื่นที่เพิ่มเพื่อนจะไม่ได้รับคำขอของเขา</small>{{ form.line_contact.errors }}</div>
+    <div class="telegram-test"><button id="line-refresh-contacts" type="button" class="button button-secondary button-compact" data-url="{% url 'line_contacts_list' %}" data-user-id="{{ managed_user.pk|default:'' }}">อัปเดตรายชื่อ LINE</button><span id="line-contacts-result" class="muted" role="status"></span></div>
+    {% if form.instance.line_user_id %}<p class="muted">บัญชีนี้ผูก LINE ไว้แล้ว หากไม่เลือกบัญชีใหม่ ระบบจะคงบัญชีเดิม</p>{% endif %}
+    {{ form.line_user_id.as_hidden }}{{ form.line_user_id.errors }}
+    <div class="telegram-test"><button id="line-test-button" type="button" class="button button-secondary button-compact" data-url="{% url 'line_test_message' %}">ส่งข้อความทดสอบ LINE</button><span id="line-test-result" class="muted" role="status"></span></div>
+  </div>
+</section>

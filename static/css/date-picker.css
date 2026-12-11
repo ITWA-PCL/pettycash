@@ -1,0 +1,17 @@
+.date-input-control { position: relative; width: 100%; min-width: 0; }
+.date-input-control .date-display-input { width: 100%; padding-right: 2.75rem; }
+.date-calendar-button { display: grid; place-items: center; position: absolute; top: 1px; right: 1px; bottom: 1px; width: 40px; padding: 0; border: 0; border-radius: 0 9px 9px 0; background: transparent; color: var(--slate-600); cursor: pointer; }
+.date-calendar-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.date-calendar-button:hover { background: var(--blue-100); color: var(--blue-700); }
+.date-calendar-popover { position: absolute; z-index: 80; top: calc(100% + 6px); left: 0; width: min(280px, calc(100vw - 32px)); padding: .7rem; border: 1px solid var(--slate-200); border-radius: 12px; background: var(--white); box-shadow: 0 14px 28px rgba(24,54,84,.18); }
+.date-calendar-popover[hidden] { display: none; }
+.date-calendar-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .55rem; color: var(--slate-900); font-size: .8rem; font-weight: 700; }
+.date-calendar-head button { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: var(--blue-100); color: var(--blue-700); font: inherit; cursor: pointer; }
+.date-calendar-week,.date-calendar-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 2px; text-align: center; }
+.date-calendar-week { margin-bottom: .25rem; color: var(--slate-600); font-size: .62rem; }
+.date-calendar-days button { height: 31px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--slate-900); font: 600 .72rem 'Prompt',sans-serif; cursor: pointer; }
+.date-calendar-days button:hover { background: var(--blue-100); color: var(--blue-700); }
+.date-calendar-days button.is-selected { background: var(--blue-700); color: #fff; }
+.date-calendar-days button.is-today { box-shadow: inset 0 0 0 1px #76a9dc; }
+.date-calendar-footer { display: flex; gap: .5rem; margin-top: .55rem; }
+.date-calendar-footer button { flex: 1; padding: .42rem; border: 1px solid var(--slate-200); border-radius: 8px; background: var(--blue-100); color: var(--blue-700); font: 700 .7rem 'Prompt',sans-serif; cursor: pointer; }

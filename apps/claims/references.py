@@ -1,5 +1,6 @@
 """อ่านเอกสารที่บันทึกว่าใช้ประกอบยอดอนุมัติ ไม่เปิดสิทธิ์คำขออื่นทั่วไป"""
 from .models import ClaimRequest
+from apps.core.dates import display_date
 
 
 def exposure_snapshot(claim):
@@ -20,5 +21,6 @@ def reference_rows(claim):
         requester_id=claim.requester_id, pk__in=[row.get('id') for row in rows],
     ).prefetch_related('items', 'attachments').order_by('pk')}
     for row in rows:
+        row['date_display'] = display_date(row.get('date'))
         row['source'] = sources.get(row.get('id'))
     return rows

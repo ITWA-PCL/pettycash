@@ -17,8 +17,8 @@ def telegram_is_configured() -> bool:
 
 def build_telegram_text(title: str, message: str, link: str = "", icon: str = "🔔") -> str:
     sent_at = timezone.localtime()
-    date_time = f"วันที่ {sent_at:%d/%m}/{sent_at.year + 543} เวลา {sent_at:%H:%M} น."
-    text = f"<b>Petty Cash System</b>\n{date_time}\n\n{icon} <b>{escape(title)}</b>\n{escape(message)}".strip()
+    date_time = f"วันที่ {sent_at:%d/%m/%Y} เวลา {sent_at:%H:%M} น."
+    text = f"<b>WA Petty Cash</b>\n{date_time}\n\n{icon} <b>{escape(title)}</b>\n{escape(message)}".strip()
     base_url = public_base_url()
     if link and base_url.startswith("https://"):
         # Absolute links from a previous host are rewritten onto the current site too.
@@ -82,7 +82,7 @@ def send_telegram_message(chat_id: str, text: str, reply_markup: dict | None = N
 
 def send_telegram_notification(user, title: str, message: str, link: str = "", reply_markup: dict | None = None, icon: str = "🔔") -> bool:
     """Send a direct Telegram notification when the user has enabled it."""
-    if not (user.telegram_notifications_enabled and user.telegram_user_id):
+    if getattr(user, 'notification_channel', 'TELEGRAM') == 'LINE' or not (user.telegram_notifications_enabled and user.telegram_user_id):
         return False
     return send_telegram_message(user.telegram_user_id, build_telegram_text(title, message, link, icon), reply_markup)
 

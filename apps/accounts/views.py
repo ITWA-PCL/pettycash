@@ -514,6 +514,8 @@ def user_create(request):
     if request.method == "POST" and form.is_valid():
         managed_user = form.save()
         log_event(request.user, "CREATE_USER", managed_user.username)
+        if managed_user.notification_channel == 'LINE' and managed_user.line_user_id:
+            log_event(request.user, 'LINK_LINE_ACCOUNT', managed_user.username, 'ผู้ดูแลเลือกผูกบัญชี LINE')
         messages.success(request, "สร้างผู้ใช้เรียบร้อยแล้ว")
         return redirect("user_list")
     return render(request, "accounts/user_form.html", {"form": form, "page_title": "เพิ่มผู้ใช้", "executive_approval_threshold": get_system_settings().executive_approval_threshold})
@@ -522,6 +524,7 @@ def user_create(request):
 @manage_users_required
 def user_edit(request, user_id):
     managed_user = get_object_or_404(User, pk=user_id)
+    previous_line = (managed_user.notification_channel, managed_user.line_user_id)
     form = UserManagementForm(request.POST or None, instance=managed_user)
     if request.method == "POST" and form.is_valid():
         managed_user = form.save()
@@ -552,6 +555,8 @@ def user_edit(request, user_id):
                 request=request,
             )
         log_event(request.user, "UPDATE_USER", managed_user.username)
+        if managed_user.notification_channel == 'LINE' and managed_user.line_user_id and previous_line != (managed_user.notification_channel, managed_user.line_user_id):
+            log_event(request.user, 'LINK_LINE_ACCOUNT', managed_user.username, 'ผู้ดูแลเลือกผูกบัญชี LINE')
         messages.success(request, "บันทึกข้อมูลผู้ใช้เรียบร้อยแล้ว")
         return redirect("user_list")
     return render(request, "accounts/user_form.html", {"form": form, "page_title": "แก้ไขผู้ใช้", "managed_user": managed_user, "executive_approval_threshold": get_system_settings().executive_approval_threshold})

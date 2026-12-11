@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}แจ้งเตือนทางอีเมล | WA Petty Cash{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% static 'css/email-settings.css' %}?v=20261210-01">
+<section class="dashboard-header">
+  <div><span class="eyebrow">การแจ้งเตือน</span><h1>สรุปงานค้างทางอีเมล</h1><p class="muted">ส่งงานของแต่ละคนตามอีเมลในโปรไฟล์ วันละครั้ง เวลาไทย</p></div>
+  <a href="{% url 'system_settings' %}" class="button button-secondary button-compact">กลับตั้งค่าระบบ</a>
+</section>
+<section class="email-digest-banner"><div><strong>WA Petty Cash · Daily Email Digest</strong><p>แจ้งเตือนรายวันผ่านอีเมล ส่วนข้อความอนุมัติใน Telegram และ LINE ยังคงเดิม</p></div><a class="button button-secondary button-compact" href="{% url 'email_preview' %}" target="_blank" rel="noopener">ดูตัวอย่างอีเมล ↗</a></section>
+<form method="post" id="email-settings-form">{% csrf_token %}
+  {% if form.errors %}<div class="form-error-summary" role="alert"><strong>ยังบันทึกไม่ได้ กรุณาตรวจข้อมูลด้านล่าง</strong>{{ form.non_field_errors }}</div>{% endif %}
+  <div class="email-settings-grid">
+    <section class="card email-settings-card">
+      <h2>กำหนดการและผู้รับ</h2>
+      <div class="setting-row"><div><strong>{{ form.email_digest_enabled.label }}</strong><small>เปิดหรือปิดการส่งอีเมลรายวันทั้งหมด</small></div><label class="switch-control" for="{{ form.email_digest_enabled.id_for_label }}">{{ form.email_digest_enabled }}<span class="switch-slider" aria-hidden="true"></span><span class="sr-only">{{ form.email_digest_enabled.label }}</span></label></div>
+      <div class="setting-row"><div><strong>{{ form.email_digest_personal_enabled.label }}</strong><small>ส่งเฉพาะงานที่รอคนนั้นดำเนินการ ไม่มีงานค้างจะไม่ส่ง</small></div><label class="switch-control" for="{{ form.email_digest_personal_enabled.id_for_label }}">{{ form.email_digest_personal_enabled }}<span class="switch-slider" aria-hidden="true"></span><span class="sr-only">{{ form.email_digest_personal_enabled.label }}</span></label></div>
+      {% include 'core/_setting_field.html' with field=form.daily_reminder_time %}
+      {% include 'core/_setting_field.html' with field=form.email_digest_recipients %}
+      <small class="muted">สำหรับผู้ติดตามภาพรวม เว้นว่างได้หากเปิดรายบุคคล คั่นด้วย , หรือขึ้นบรรทัดใหม่ สูงสุด 50 อีเมล</small>
+      <div class="email-fields-pair">{% include 'core/_setting_field.html' with field=form.smtp_from_name %}{% include 'core/_setting_field.html' with field=form.smtp_from_email %}</div>
+      <div class="email-settings-note">รายบุคคลเห็นเฉพาะงานของตน ส่วนผู้รับสรุปรวมด้านบนจะได้รับภาพรวมแยกอีกฉบับ หากโปรไฟล์ไม่มีอีเมล ระบบจะแจ้งชื่อในสถานะการส่ง</div>
+    </section>
+    <section class="card email-settings-card">
+      <h2>การเชื่อมต่อ SMTP</h2>
+      <div class="email-host-port">{% include 'core/_setting_field.html' with field=form.smtp_host %}{% include 'core/_setting_field.html' with field=form.smtp_port %}</div>
+      {% include 'core/_setting_field.html' with field=form.smtp_security %}
+      {% include 'core/_setting_field.html' with field=form.smtp_username %}
+      {% if password_saved %}<small class="email-secret-saved">✓ บันทึกรหัสผ่านไว้แล้ว</small>{% endif %}
+      {% include 'core/_setting_field.html' with field=form.smtp_password %}
+      <small class="muted">ใช้รหัสผ่านสำหรับส่ง SMTP ของผู้ให้บริการ เก็บแบบเข้ารหัส เว้นว่างเพื่อใช้รหัสผ่านเดิม</small>
+      <div class="email-settings-note">บันทึกการตั้งค่าก่อนส่งทดสอบ การบันทึกไม่ส่งอีเมลทันที</div>
+    </section>
+  </div>
+  <div class="email-save-row"><button class="button button-primary" type="submit">บันทึกการตั้งค่าอีเมล</button></div>
+</form>
+<div class="email-settings-grid email-bottom-grid">
+  <section class="card email-settings-card">
+    <h2>สถานะการส่ง</h2>
+    <dl class="email-status-list">
+      <div><dt>SMTP</dt><dd>{% if smtp_ready %}ตั้งค่าครบ{% else %}ยังตั้งค่าไม่ครบ{% endif %}</dd></div>
+      <div><dt>ตัวรันตามเวลา</dt><dd>{% if scheduler_recent %}<span class="email-secret-saved">ตรวจงานอยู่</span>{% else %}ยังไม่พบการตรวจงานล่าสุด{% endif %}</dd></div>
+      <div><dt>ตรวจงานล่าสุด</dt><dd>{{ config.email_scheduler_checked_at|date:'d/m/Y H:i:s'|default:'ยังไม่มี' }}</dd></div>
+      <div><dt>รอบล่าสุด</dt><dd>{{ latest.get_status_display|default:'ยังไม่มีการส่งตามเวลา' }}</dd></div>
+      {% if latest %}<div><dt>ผลการส่ง</dt><dd>สำเร็จ {{ latest.sent_count }} · ไม่สำเร็จ {{ latest.failed_count }}</dd></div><div><dt>เวลาส่งล่าสุด</dt><dd>{{ latest.finished_at|date:'d/m/Y H:i:s'|default:'กำลังดำเนินการ' }}</dd></div>{% endif %}
+      {% if latest.missing_email_users %}<div><dt>ไม่มีอีเมล / อีเมลไม่ถูกต้อง</dt><dd>{{ latest.missing_email_users|length }} คน</dd></div>{% endif %}
+      <div><dt>กำหนดการส่ง</dt><dd>{% if next_run %}{{ next_run|date:'d/m/Y H:i' }} น.{% if run_is_due %}<br>รอรอบตรวจถัดไป{% endif %}{% else %}ปิดการส่งรายวัน{% endif %}</dd></div>
+    </dl>
+    {% if last_error %}<p class="field-error">{{ last_error }}</p>{% endif %}
+    {% if latest.missing_email_users %}<div class="email-settings-note"><strong>ตรวจอีเมลในโปรไฟล์</strong><ul>{% for person in latest.missing_email_users %}<li><a href="{% url 'user_edit' person.id %}">{{ person.name }}</a> — {{ person.reason }}</li>{% endfor %}</ul></div>{% endif %}
+    <p class="muted email-scheduler-help">หากพ้นเวลาที่กำหนด จะส่งเมื่อมีตัวรันตรวจงานรอบถัดไป (ตรวจทุก 5 นาที) หากยังไม่พบตัวรัน ต้องให้ผู้ดูแล VPS เปิดบริการก่อน</p>
+  </section>
+  <section class="card email-settings-card">
+    <h2>ตัวอย่างและส่งทดสอบ</h2><p class="muted">เลือกดูภาพรวมหรืองานเฉพาะคน ส่งทดสอบไปอีเมลเดียวที่กรอก ไม่กระทบรอบส่งรายวัน</p>
+    <form method="get" action="{% url 'email_preview' %}" target="_blank"><div class="form-field"><label for="email-preview-user">ดูตัวอย่างของ</label><select name="user" id="email-preview-user" data-searchable-select><option value="">สรุปรวมทั้งระบบ</option>{% for person in preview_users %}<option value="{{ person.pk }}">{{ person.get_full_name|default:person.username }}</option>{% endfor %}</select></div><button type="submit" class="button button-secondary button-compact">ดูตัวอย่างอีเมล ↗</button></form>
+    <form method="post" action="{% url 'email_test' %}" id="email-test-form">{% csrf_token %}<div class="form-field"><label for="email-test-user">รูปแบบอีเมลทดสอบ</label><select name="user" id="email-test-user" data-searchable-select><option value="">สรุปรวมทั้งระบบ</option>{% for person in preview_users %}<option value="{{ person.pk }}">{{ person.get_full_name|default:person.username }}</option>{% endfor %}</select></div><div class="form-field"><label for="email-test-recipient">อีเมลผู้รับทดสอบ <span class="required">*</span></label><input type="email" id="email-test-recipient" name="test_email" value="{{ test_email }}" required placeholder="name@company.com"></div><button type="submit" class="button button-secondary button-compact">ส่งอีเมลทดสอบ</button><p id="email-unsaved-note" class="field-error" hidden>มีการแก้ค่า กรุณาบันทึกก่อนส่งทดสอบ</p></form>
+  </section>
+</div>
+<script src="{% static 'js/email-settings.js' %}?v=20261210-02"></script>
+{% endblock %}
