@@ -7,6 +7,7 @@
 - **ADR-03: Clock-Skew-Proof Bot Timing Guard (`v2.16.0`):** `login_challenge` compares `server_now - signed_server_ts` (HMAC-SHA256 with `SECRET_KEY` + `SECRET_KEY_FALLBACKS`) so client clock skew and browser password managers never cause false rejections.
 - **ADR-04: Background Polling Isolation from Idle Timeout:** `IdleTimeoutMiddleware` enforces both `ciam_session_ttl_minutes` and `ciam_idle_timeout_minutes`, while excluding `/notifications/feed/`, `/settings/overview/health/`, and `/profile/telegram/check/` from resetting `last_activity_at`.
 - **ADR-05: In-App System Blueprint Without Extra Dependencies:** `apps/core/blueprint.py` reads the whitelisted `docs/blueprint/*.md` files and renders HTML + Mermaid blocks in pure Python without adding external Markdown libraries to `requirements.txt`.
+- **ADR-06: Zero-Trust Coordinated SSO Idle Logout & `prompt=login` Enforcement (`v2.17.0`):** On idle timeout, active SSO sessions revoke both Spoke and CIAM central sessions via `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout` before returning to `/login/?reason=idle_timeout`, and store `sso_force_reauth_reason=idle_timeout` in Django session (mirrored in `sessionStorage` on `/login/`) so any subsequent SSO click appends `&prompt=login&reason=idle_timeout` until login succeeds. Local or Break-Glass sessions fall back directly to Spoke `/login/?reason=idle_timeout`.
 
 ## 2. Critical Implementation Gotchas
 

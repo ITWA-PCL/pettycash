@@ -1,7 +1,7 @@
 # 01 — System Architecture (Petty Cash)
 
 > **Application:** Window Asia Petty Cash Management (`pettycash`)
-> **Central IAM Standard:** v2.16.0 (Mode A Cloud Two-Way + Mode C Outbound Sync Ready)
+> **Central IAM Standard:** v2.17.0 (Zero-Trust Cross-App Idle Timeout Enforcement, `prompt=login`, Coordinated SSO Logout — Mode A Cloud Two-Way + Mode C Outbound Sync Ready)
 > **Zero-Secrets Rule:** เอกสารนี้ระบุเฉพาะชื่อตัวแปร Environment และคีย์ในตาราง `SystemSettings` เท่านั้น ห้ามใส่รหัสผ่านหรือ Secret จริง
 
 ## 1. Technology Stack & Runtime Components

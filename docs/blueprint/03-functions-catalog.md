@@ -4,18 +4,20 @@
 
 | Endpoint / Symbol | Module | Purpose & Business Rule |
 | :--- | :--- | :--- |
-| `GET/POST /login/` (`login_view`) | `apps/accounts/views.py` | AD / Local login, Bot Defense (3 layers), Break-Glass banner & `idle_timeout` notice, sets session timers, logs `BG-02` on Break-Glass AD login |
+| `GET/POST /login/` (`login_view`) | `apps/accounts/views.py` | AD / Local login, Bot Defense (3 layers), Break-Glass banner & `idle_timeout` notice, sets `sso_force_reauth_reason` on `?reason=idle_timeout`, renders `#sso-login-button` with `prompt=login&reason=idle_timeout`, sets session timers, logs `BG-02` on Break-Glass AD login |
+| `POST/GET /logout/` (`logout_view`) | `apps/accounts/views.py` | Manual logout (SSO -> CIAM Portal, Local -> `/login/`); on `reason=idle_timeout`, logs `TO-01`, sets re-auth flag, and routes SSO through CIAM Coordinated Logout (JSON `logout_redirect_url` for AJAX) |
 | `GET /api/v1/auth/login-challenge` (`login_challenge_view`) | `apps/accounts/views.py` | Issues HMAC-SHA256 server-signed challenge (`Cache-Control: no-store`) |
 | `POST /api/auth/session/keepalive/` (`session_keepalive_view`) | `apps/accounts/views.py` | Extends `last_activity_at` from warning modal; returns `401` + `X-Session-Expired` if expired |
-| `GET /auth/start/`, `/auth/sso/login/` | `apps/accounts/views.py` | RFC 9700 Seamless SSO Initiation Bounce & PKCE S256 redirect |
-| `GET/POST /auth/sso/callback/`, `/auth/callback/` | `apps/accounts/views.py`, `ciam_sso.py` | Validates state, PKCE verifier, RS256 JWKS, binds `ciam_sub`, checks `is_active`, preserves return target |
-| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.16.0`) |
-| `POST /api/auth/sso/authorize-url/` | `apps/accounts/views.py` | Generates PKCE authorize URL; returns `503` if SSO disabled or Break-Glass active |
+| `GET /auth/start/`, `/auth/sso/login/` | `apps/accounts/views.py` | RFC 9700 Seamless SSO Initiation Bounce & PKCE S256 redirect; forwards `prompt=login&reason=idle_timeout` when flagged |
+| `GET/POST /auth/sso/callback/`, `/auth/callback/` | `apps/accounts/views.py`, `ciam_sso.py` | Validates state, PKCE verifier, RS256 JWKS, binds `ciam_sub`, checks `is_active`, preserves return target, clears `sso_force_reauth_reason` |
+| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.17.0`) |
+| `POST /api/auth/sso/authorize-url/` | `apps/accounts/views.py` | Generates PKCE authorize URL (supports `prompt=login` & `reason=idle_timeout`); returns `503` if SSO disabled or Break-Glass active |
+| `build_ciam_idle_logout_url`, `build_sso_authorize_url` | `apps/accounts/ciam_sso.py` | Builds Coordinated CIAM `/api/v1/oauth/logout?full_logout=1&reason=idle_timeout` URL and PKCE `/oauth/authorize` URL with `prompt=login` |
 | `POST /api/auth/sso/break-glass-toggle/` | `apps/accounts/views.py` | Admin-only toggle for Break-Glass mode, writes `TransactionLog` & Telegram alert |
 | `GET/POST /api/v1/directory/accounts` (+ `/api/directory/accounts`) | `apps/accounts/views.py` | M2M Directory Inventory & Real DB Provisioning (`X-Management-API-Key` + Origin IP Whitelist) |
 | `PATCH /api/v1/directory/accounts/<username>/status` | `apps/accounts/views.py` | M2M 1-Click Offboarding / Reactivation with protected admin guard & session revocation |
 | `verify_bot_defense`, `create_login_challenge`, `verify_login_challenge` | `apps/accounts/bot_defense.py` | Rate limiter (10 req/60s), Honeypot (`corporate_fax`, `security_honey`), HMAC timing guard (`>= 350ms`, `<= 24h`) |
-| `IdleTimeoutMiddleware`, `PasswordRotationMiddleware`, `SignatureOnboardingMiddleware` | `apps/accounts/middleware.py` | Enforces Dual-Timer Idle/TTL limits, 90-day local password rotation, first-login signature |
+| `IdleTimeoutMiddleware`, `PasswordRotationMiddleware`, `SignatureOnboardingMiddleware` | `apps/accounts/middleware.py` | Enforces Dual-Timer Idle/TTL limits + Coordinated SSO Idle Logout (`logout_redirect_url`), 90-day local password rotation, first-login signature |
 
 ## 2. System Settings, Sync, Audit & Blueprint (`apps/core`)
 

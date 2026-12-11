@@ -57,7 +57,7 @@
     <dialog class="confirm-dialog" id="confirm-dialog"><form method="dialog"><h2>ยืนยันการดำเนินการ</h2><p id="confirm-message">คุณต้องการดำเนินการต่อหรือไม่?</p><div><button class="button button-secondary" value="cancel">ยกเลิก</button><button class="button button-primary" value="confirm">ยืนยัน</button></div></form></dialog>
     <div class="page-loading-overlay" id="page-loading-overlay" aria-live="assertive" aria-busy="true" aria-hidden="true"><div class="page-loading-card"><div class="page-loading-mark" aria-hidden="true"><span>฿</span></div><strong>กำลังดำเนินการ</strong><small>โปรดรอสักครู่ ระบบกำลังบันทึกข้อมูลของคุณ</small></div></div>
     {% if user.is_authenticated %}
-      <dialog class="confirm-dialog idle-timeout-dialog" id="idle-timeout-dialog" data-idle-minutes="{{ idle_timeout_config.idle_minutes|default:30 }}" data-warning-seconds="{{ idle_timeout_config.warning_seconds|default:60 }}" data-keepalive-url="{% url 'session_keepalive' %}" data-logout-url="{% url 'logout' %}" data-login-url="{% url 'login' %}" aria-labelledby="idle-timeout-title">
+      <dialog class="confirm-dialog idle-timeout-dialog" id="idle-timeout-dialog" data-idle-minutes="{{ idle_timeout_config.idle_minutes|default:30 }}" data-warning-seconds="{{ idle_timeout_config.warning_seconds|default:60 }}" data-keepalive-url="{% url 'session_keepalive' %}" data-logout-url="{% url 'logout' %}" data-login-url="{% url 'login' %}" data-ciam-base-url="{{ idle_timeout_config.ciam_base_url|default:'' }}" data-is-sso="{% if idle_timeout_config.is_sso_session %}1{% else %}0{% endif %}" aria-labelledby="idle-timeout-title">
         <div class="idle-timeout-body">
           <h2 id="idle-timeout-title">⚠️ แจ้งเตือนความปลอดภัยเซสชัน</h2>
           <p>คุณไม่มีการใช้งานระบบมาระยะหนึ่ง ระบบจะออกจากระบบอัตโนมัติในอีก <strong id="idle-countdown-seconds">{{ idle_timeout_config.warning_seconds|default:60 }}</strong> วินาที</p>
@@ -97,7 +97,7 @@
           if (!data.notifications.length) { const empty = document.createElement('p'); empty.textContent = 'ยังไม่มีการแจ้งเตือนใหม่'; popover.append(empty); return; }
           data.notifications.forEach((item) => { const link = document.createElement('a'); link.href = item.link || '#'; link.dataset.noPartialNavigation = ''; const title = document.createElement('strong'); title.textContent = item.title; const message = document.createElement('span'); message.textContent = item.message; const created = document.createElement('small'); created.textContent = item.created_at; link.append(title, message, created); popover.append(link); });
         };
-        const poll = async () => { if (document.visibilityState !== 'visible') return; try { const response = await fetch(feedUrl, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } }); if (response.status === 401 && response.headers.get('X-Session-Expired')) { window.location.replace('{% url "login" %}?reason=idle_timeout&next=' + encodeURIComponent(window.location.pathname + window.location.search)); return; } if (response.ok) render(await response.json()); } catch (_) {} };
+        const poll = async () => { if (document.visibilityState !== 'visible') return; try { const response = await fetch(feedUrl, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } }); if (response.status === 401 && response.headers.get('X-Session-Expired')) { const payload = await response.json().catch(() => ({})); const redirectUrl = payload.logout_redirect_url || ''; if (typeof window.__performIdleLogout === 'function') { await window.__performIdleLogout(redirectUrl); } else { window.location.replace(redirectUrl || ('{% url "login" %}?reason=idle_timeout&next=' + encodeURIComponent(window.location.pathname + window.location.search))); } return; } if (response.ok) render(await response.json()); } catch (_) {} };
         poll(); window.setInterval(poll, 15000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poll(); });
       })();
     </script>
@@ -239,7 +239,7 @@
     </script>
     <script src="{% static 'js/page-navigation.js' %}?v=20261110-01"></script>
     <script src="{% static 'js/telegram-reminder.js' %}?v=20261120-02"></script>
-    {% if user.is_authenticated %}<script src="{% static 'js/idle-timeout.js' %}?v=20261209-01" defer></script>{% endif %}
+    {% if user.is_authenticated %}<script src="{% static 'js/idle-timeout.js' %}?v=20261211-01" defer></script>{% endif %}
     <script src="{% static 'js/line-settings.js' %}?v=20261204-01"></script>
     <script src="{% static 'js/date-picker.js' %}?v=20261209-01"></script>
     <script>

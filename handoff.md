@@ -134,6 +134,31 @@
 - **หลังอ่าน `HANDOFF.md` ทุกครั้ง ต้องรัน `git fetch origin` ก่อนลงมือทำงานทุกครั้ง** เพื่อตรวจสอบสถานะล่าสุดของ `origin/main` และ `origin/Sec1` และดึง/merge การเปลี่ยนแปลงจาก `origin/main` เข้า branch `Sec1` ก่อนเริ่มพัฒนาต่อ (หาก `origin/main` มี commit ใหม่)
 - **ข้อกำหนดการ Push:** ทำงานและ push เฉพาะ branch `Sec1` (`git push -u origin Sec1`) เท่านั้น ห้าม push เข้า `main` หรือ branch อื่นโดยตรง และตรวจ `git status` เสมอว่าไม่มี `.env`, รหัสผ่าน, ไฟล์ฐานข้อมูล หรือข้อมูลจริงปนเปื้อน
 
+## 11 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.17.0 (Sec1)
+
+- **1. ซิงก์ `origin/main` เข้า `Sec1` ก่อนเริ่มพัฒนา:**
+  - รัน `git fetch origin` และ `git merge --ff-only origin/main` ดึง merge commit `60239ca` (*Merge pull request #15 from ITWA-PCL/Sec1*) เข้า `Sec1` เรียบร้อยแล้ว (**ไม่มี Schema Migration ใหม่** ต่อจาก `core.0030`)
+- **2. Coordinated SSO Idle Timeout Logout (หมวด H ข้อ 14.3, 14.6.1, 14.7 ข้อ 1):**
+  - เพิ่ม `build_ciam_idle_logout_url()` และ `SSO_FORCE_REAUTH_SESSION_KEY` ใน `apps/accounts/ciam_sso.py` เพื่อนำทางผู้ใช้งาน SSO ที่ถูกตัดเซสชันจาก Idle Timeout ผ่าน `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout&post_logout_redirect_uri=<encoded_spoke_login_url>` พร้อม fallback ไป `/login/?reason=idle_timeout` สำหรับบัญชี Local หรือเมื่อปิด SSO / เปิด Break-Glass
+  - ปรับ `IdleTimeoutMiddleware` (`apps/accounts/middleware.py`) ให้ตรวจ `auth_provider == "ciam_sso"` ก่อน `auth_logout(request)` เพื่อตั้งค่า `sso_force_reauth_reason = "idle_timeout"` และส่ง `302` ไป CIAM Logout สำหรับ Web หรือแนบ `"logout_redirect_url"` ใน JSON `401` สำหรับ API (`X-Session-Expired`)
+  - ปรับ `logout_view()` (`apps/accounts/views.py`) ให้รองรับ `reason=idle_timeout` (บันทึก `TO-01` กรณี Client ตัดก่อน Server และคืน JSON `logout_redirect_url`) โดยยังคง Manual Logout เดิม (กลับ CIAM Portal สำหรับ SSO, `/login/` สำหรับ Local)
+  - ส่ง `ciam_base_url` และ `is_sso_session` ผ่าน `apps/core/context_processors.py` (`idle_timeout_config`) ไปยัง `data-ciam-base-url` / `data-is-sso` ของ `#idle-timeout-dialog` ใน `templates/base.html`, อัปเดต notification poll `401` handler, ปรับ `static/js/idle-timeout.js` (`?v=20261211-01`), และเก็บ flag ชั่วคราว `pettyCashForceReauth` ใน `sessionStorage`
+- **3. บังคับ OIDC `prompt=login` & `reason=idle_timeout` หลัง Idle Timeout (หมวด H ข้อ 14.3, 14.7 ข้อ 2):**
+  - ขยาย `build_sso_authorize_url()` ใน `apps/accounts/ciam_sso.py` ให้รับ `force_reauth` / `reason` เพื่อแนบ `&prompt=login&reason=idle_timeout` ไปยัง `/oauth/authorize` และล้าง `sso_force_reauth_reason` ทันทีหลัง login สำเร็จ (`exchange_code_and_login` และ `login_view`)
+  - ปรับ `login_view`, `sso_login_redirect`, `sso_start_view` และ `sso_authorize_url_view` (`apps/accounts/views.py`) + ปุ่ม `#sso-login-button` ใน `templates/registration/login.html` ให้ส่งต่อเฉพาะค่าที่อนุญาต (`prompt=login`, `reason=idle_timeout`) เมื่อกลับมาจาก Idle Timeout
+- **4. Framework Handshake & Docs-as-Code (`v2.17.0`):**
+  - อัปเกรด `CIAM_FRAMEWORK_VERSION = "2.17.0"` ใน `apps/core/ciam_agent.py`
+  - อัปเดต `docs/blueprint/01-architecture.md` ถึง `05-decisions-and-gotchas.md` ให้ตรงกับโค้ดจริง (Zero Secrets)
+- **ผลการทดสอบและตรวจสอบหลังแก้ไขทั้งหมด (Windows / SQLite, `.venv\Scripts\python.exe`, commit และ push ขึ้น `origin/Sec1` แล้ว):**
+  - `.\.venv\Scripts\python.exe manage.py check`: ผ่าน (0 issues)
+  - `.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
+  - `.\.venv\Scripts\python.exe manage.py test apps.accounts apps.core -v 2`: ผ่านครบ **226/226 tests** (`370.486s` — รวมชุดใหม่ `IdleTimeoutV217CoordinatedSsoTests` 5 tests)
+  - `.\.venv\Scripts\python.exe manage.py test apps.core.tests_blueprint -v 2`: ผ่านครบ **3/3 tests** (`6.675s`)
+  - `git diff --check`: ผ่าน (ไม่มี conflict marker หรือ trailing whitespace)
+- **ก้าวต่อไป (Next Steps):**
+  1. เปิด Pull Request จาก `Sec1` เข้า `main` บน GitHub และตรวจผล GitHub Actions ให้ผ่านครบถ้วนก่อน Deploy
+  2. หลัง Deploy บน VPS ให้ตรวจสอบหน้า Central IAM Console แสดงเวอร์ชัน `v2.17.0`, ทดสอบ Idle Timeout บน SSO session ว่านำทางผ่าน `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout` และกดปุ่ม SSO หลัง Idle Timeout ต้องบังคับกรอกรหัสผ่านใหม่ (`prompt=login&reason=idle_timeout`)
+
 ## 9 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.16.0 ครบทั้ง 4 เฟส (Sec1)
 
 - **1. เฟส 1 — Database Schema, Mandatory `TransactionLog.ip_address` & Log Matrix (v2.15.0):**
@@ -155,7 +180,11 @@
   - `manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
   - `manage.py test apps.accounts apps.core -v 2`: ผ่านครบ **221/221 tests** (`403.479s` — รวมชุดใหม่ `BotDefenseV216ChallengeTests`, `IdleSessionTimeoutTests`, `AuditLogMatrixV215Tests`, `SystemBlueprintTests`)
   - `manage.py test apps.accounts apps.core apps.claims -v 2`: ผ่าน **445/450 tests** (`898.162s`) โดย 5 errors เป็นข้อจำกัดเดิมของ Windows/SQLite ใน `apps.claims` เท่านั้น (`PermissionError: [WinError 32]` Temp PDF cleanup 2 เคส และ `sqlite3.OperationalError: database table is locked` ใน Concurrency ThreadPoolExecutor tests 3 เคส — ไม่มี test failure ในโค้ดที่แก้ใหม่)
-  - เอกสารและโค้ดทั้งหมดผ่าน `git diff --check` และ commit/push ขึ้น `origin/Sec1` ตามคำสั่งผู้ใช้เรียบร้อยแล้ว
+  - เอกสารและโค้ดทั้งหมดผ่าน `git diff --check` และ commit/push ขึ้น `origin/Sec1` เรียบร้อยแล้วที่ commit `fd4be4d` (31 ไฟล์, `56bd374..fd4be4d`, ซิงก์กับ `origin/main` `be706cc` ที่ merge commit `029fe1b`)
+- **ก้าวต่อไป (Next Steps):**
+  1. เปิด Pull Request จาก `Sec1` เข้า `main` บน GitHub และตรวจผล GitHub Actions (`Leaked Secret Scan`, `Dependency Vulnerability Scan` และ `Django Tests & Container Build` บน PostgreSQL 17 ให้ผ่านครบ 450/450 tests)
+  2. หลัง merge เข้า `main` และ deploy บน VPS ให้รัน migration `core.0030_ciam_v216_idle_timeout_and_log_ip` (รวมถึง `core.0029_telegram_bot_contact` หากยังไม่ได้รันบน VPS)
+  3. ตรวจสอบหลัง deploy: หน้า Central IAM Console แสดงเวอร์ชัน `v2.16.0`, ทดสอบหน้า Login (HMAC Challenge + Password Manager), ทดสอบ Idle Timeout Warning Modal และ Keepalive, และทดสอบเปิดหน้า `System Blueprint (Admin)` + Export `.md`
 
 ## 9 ธันวาคม 2026 — ซิงก์ `origin/main` เข้า `Sec1` และตั้งเงื่อนไข `git fetch origin` หลังอ่าน HANDOFF.md
 
