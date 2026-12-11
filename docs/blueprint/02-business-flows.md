@@ -8,8 +8,8 @@ sequenceDiagram
     participant PC as PettyCash (Django)
     participant CIAM as Central IAM
 
-    B->>PC: GET /auth/start/ or /auth/sso/login/?next=/claims/12/
-    PC->>PC: Generate PKCE verifier/challenge + state (store in session)
+    B->>PC: GET /auth/start/ or /auth/sso/login/?next=/claims/12/[&prompt=login&reason=idle_timeout]
+    PC->>PC: Generate PKCE verifier/challenge + state (forward prompt=login & reason=idle_timeout if flagged)
     PC-->>B: 302 Redirect to ciam_base_url/oauth/authorize
     B->>CIAM: Authenticate (AD / Local Portal)
     CIAM-->>B: 302 Redirect /auth/sso/callback/?code=...&state=...
@@ -39,23 +39,31 @@ sequenceDiagram
     PC-->>B: Set session_started_at, last_activity_at -> 302 Redirect
 ```
 
-## 3. Dual-Timer Idle Session Timeout (v2.15.0)
+## 3. Dual-Timer Idle Session Timeout & Coordinated SSO Logout (v2.17.0)
 
 ```mermaid
 sequenceDiagram
     participant JS as Browser (idle-timeout.js)
-    participant MW as IdleTimeoutMiddleware
+    participant PC as PettyCash (IdleTimeoutMiddleware / logout_view)
     participant API as POST /api/auth/session/keepalive/
+    participant CIAM as Central IAM (/api/v1/oauth/logout & /oauth/authorize)
 
-    Note over JS,MW: Normal clicks/requests reset last_activity_at.<br/>Background polls (/notifications/feed/, /settings/overview/health/) do NOT reset it.
+    Note over JS,PC: Normal clicks/requests reset last_activity_at.<br/>Background polls (/notifications/feed/, /settings/overview/health/, /profile/telegram/check/) do NOT reset it.
     JS->>JS: Detect inactivity >= (idle_minutes * 60 - warning_seconds)
     JS->>JS: Show #idle-timeout-dialog countdown modal
     alt User clicks "ขยายเวลาใช้งาน"
         JS->>API: POST /api/auth/session/keepalive/
         API-->>JS: 200 OK (reset last_activity_at)
     else Inactivity exceeds idle_minutes OR session exceeds ttl_minutes
-        MW->>MW: auth_logout + TransactionLog (TO-01 session_idle_timeout)
-        MW-->>JS: 302 /login/?reason=idle_timeout (or 401 + X-Session-Expired)
+        PC->>PC: auth_logout + set sso_force_reauth_reason=idle_timeout + TO-01 (TransactionLog)
+        alt Active SSO Session (SSO enabled & Break-Glass off)
+            PC-->>JS: 302 or 401/JSON logout_redirect_url -> CIAM /api/v1/oauth/logout?full_logout=1&reason=idle_timeout
+            JS->>CIAM: Coordinated SSO End-Session Logout
+            CIAM-->>JS: 302 /login/?reason=idle_timeout&next=...
+            Note over JS,CIAM: SSO button carries ?prompt=login&reason=idle_timeout to force credential re-entry
+        else Local Session / Break-Glass Active
+            PC-->>JS: 302 /login/?reason=idle_timeout&next=...
+        end
     end
 ```
 

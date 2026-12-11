@@ -69,7 +69,7 @@ class SystemBlueprintTests(TestCase):
         self.assertEqual(api_res.status_code, 200)
         self.assertEqual(api_res["Cache-Control"], "no-store")
         payload = api_res.json()
-        self.assertEqual(payload["framework_version"], "2.16.0")
+        self.assertEqual(payload["framework_version"], "2.17.0")
         self.assertEqual(payload["section_count"], 5)
         self.assertEqual(len(payload["sections"]), 5)
         self.assertTrue(any(sec["has_mermaid"] for sec in payload["sections"]))

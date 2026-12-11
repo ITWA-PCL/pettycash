@@ -52,7 +52,7 @@
 
         {% if sso_enabled and not break_glass_active %}
           <div class="sso-launch-wrap">
-            <a href="{% url 'sso_login_redirect' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="login-sso-button">
+            <a id="sso-login-button" href="{{ sso_login_href }}" class="login-sso-button">
               <svg class="sso-shield" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
               <span>เข้าสู่ระบบด้วย Window Asia SSO</span>
               <svg class="sso-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
@@ -115,6 +115,22 @@
   </section>
   <script>
     (() => {
+      // Preserve forced SSO re-authentication parameters after Idle Timeout (v2.17.0 Section 14.3/14.7)
+      const FORCE_REAUTH_KEY = 'pettyCashForceReauth';
+      const ssoBtn = document.getElementById('sso-login-button');
+      try {
+        const currentParams = new URLSearchParams(window.location.search);
+        if (currentParams.get('reason') === 'idle_timeout') {
+          sessionStorage.setItem(FORCE_REAUTH_KEY, 'idle_timeout');
+        }
+        if (ssoBtn && sessionStorage.getItem(FORCE_REAUTH_KEY) === 'idle_timeout') {
+          const btnUrl = new URL(ssoBtn.href, window.location.origin);
+          btnUrl.searchParams.set('prompt', 'login');
+          btnUrl.searchParams.set('reason', 'idle_timeout');
+          ssoBtn.href = `${btnUrl.pathname}${btnUrl.search}`;
+        }
+      } catch (_) {}
+
       // Clock-Skew-Proof Timing Guard (v2.16.0 Section F.4): Monotonic fallback + challenge refresh
       const mountPerf = typeof performance !== 'undefined' ? performance.now() : 0;
       const challengeInput = document.getElementById('login_challenge');

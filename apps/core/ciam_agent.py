@@ -1,7 +1,7 @@
 """
 ciam_agent.py — Reverse Heartbeat & Command Worker for Pettycash (Mode C)
 Organization: Window Asia Public Company Limited
-Complies with Central IAM v2.16.0 Section C & Section D (Mode C Reverse Heartbeat & Outbound Sync)
+Complies with Central IAM v2.17.0 Section C & Section D (Mode C Reverse Heartbeat & Outbound Sync)
 """
 import logging
 import time
@@ -20,7 +20,7 @@ from apps.core.system_settings import get_system_settings
 
 logger = logging.getLogger("ciam_spoke_agent")
 
-CIAM_FRAMEWORK_VERSION = "2.16.0"
+CIAM_FRAMEWORK_VERSION = "2.17.0"
 PROTECTED_ACCOUNTS = {"admin", "superadmin", "emergency_admin", "local_admin"}
 
 

@@ -3,6 +3,7 @@ import time
 from datetime import datetime, timedelta
 from io import StringIO
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth import authenticate
@@ -180,7 +181,7 @@ class CentralIAMIntegrationTests(TestCase):
         data = res.json()
         self.assertIn("sso_enabled", data)
         self.assertIn("break_glass_active", data)
-        self.assertEqual(data["framework_version"], "2.16.0")
+        self.assertEqual(data["framework_version"], "2.17.0")
 
     def test_sso_authorize_url_generation(self):
         from apps.core.system_settings import get_system_settings
@@ -483,10 +484,10 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_FORWARDED_FOR="10.0.0.2, 172.18.0.5",
         )
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.16.0")
+        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.17.0")
         data = res.json()
         self.assertEqual(data["status"], "success")
-        self.assertEqual(data["framework_version"], "2.16.0")
+        self.assertEqual(data["framework_version"], "2.17.0")
         self.assertEqual(data["application_name"], "Petty Cash")
         self.assertGreaterEqual(data["count"], 1)
         self.assertEqual(data["total_accounts"], data["count"])
@@ -531,7 +532,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(ad_res.status_code, 201)
-        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.16.0")
+        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.17.0")
         ad_data = ad_res.json()
         self.assertTrue(ad_data["success"])
         self.assertEqual(ad_data["username"], "somchai.p")
@@ -629,7 +630,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(patch_res.status_code, 200)
-        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.16.0")
+        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.17.0")
         self.assertFalse(patch_res.json()["is_active"])
 
         target.refresh_from_db()
@@ -762,7 +763,7 @@ class ModeCDirectoryAgentTests(TestCase):
         self.assertTrue(all(r["status"] == "COMPLETED" for r in results))
 
         sent_payload = mock_post.call_args.kwargs["json"]
-        self.assertEqual(sent_payload["framework_version"], "2.16.0")
+        self.assertEqual(sent_payload["framework_version"], "2.17.0")
         self.assertEqual(sent_payload["sync_type"], "FULL_SYNC")
 
         ad_user = User.objects.get(username="agent.ad.user")
@@ -1788,3 +1789,194 @@ class AuditLogMatrixV215Tests(TestCase):
         self.assertIsNotNone(cfg01)
         self.assertIn("ciam_idle_timeout_minutes", json.loads(cfg01.details)["changed_fields"])
         self.assertTrue(bool(cfg01.ip_address))
+
+
+class IdleTimeoutV217CoordinatedSsoTests(TestCase):
+    def setUp(self):
+        from apps.core.system_settings import get_system_settings
+
+        self.client = Client()
+        self.cfg = get_system_settings()
+        self.cfg.ciam_base_url = "https://ciam.windowasia.com"
+        self.cfg.ciam_client_id = "pettycash-spoke-client"
+        self.cfg.ciam_sso_enabled = True
+        self.cfg.ciam_break_glass_active = False
+        self.cfg.ciam_idle_timeout_minutes = 15
+        self.cfg.ciam_idle_warning_seconds = 60
+        self.cfg.ciam_session_ttl_minutes = 480
+        self.cfg.save()
+
+        self.sso_user = User.objects.create_user(
+            username="sso_emp_v217",
+            password="UnusedPassword26!",
+            ciam_sub="sub-v217-01",
+            is_ad_auth=True,
+            auth_source=User.AuthSource.AD,
+            is_active=True,
+            signature="signatures/sso_v217.png",
+        )
+        self.local_user = User.objects.create_user(
+            username="local_emp_v217",
+            password="LocalEmp26!",
+            is_ad_auth=False,
+            auth_source=User.AuthSource.LOCAL,
+            is_active=True,
+            password_changed_at=timezone.now(),
+            signature="signatures/local_v217.png",
+        )
+
+    def _start_session(self, user, provider="ciam_sso"):
+        self.client.force_login(user)
+        self.client.get(reverse("dashboard"))
+        session = self.client.session
+        session["auth_provider"] = provider
+        session["ciam_portal_url"] = "https://ciam.windowasia.com/portal"
+        session["last_activity_at"] = int(time.time())
+        session.save()
+
+    def test_sso_idle_timeout_middleware_routes_web_and_api_through_ciam_logout(self):
+        self._start_session(self.sso_user, provider="ciam_sso")
+        session = self.client.session
+        session["last_activity_at"] = int(time.time()) - (16 * 60)
+        session.save()
+
+        web_res = self.client.get("/claims/12/")
+        self.assertEqual(web_res.status_code, 302)
+        parsed = urlsplit(web_res.url)
+        self.assertEqual(f"{parsed.scheme}://{parsed.netloc}{parsed.path}", "https://ciam.windowasia.com/api/v1/oauth/logout")
+        qs = parse_qs(parsed.query)
+        self.assertEqual(qs.get("full_logout"), ["1"])
+        self.assertEqual(qs.get("reason"), ["idle_timeout"])
+        post_logout = qs.get("post_logout_redirect_uri", [""])[0]
+        post_logout_qs = parse_qs(urlsplit(post_logout).query)
+        self.assertEqual(post_logout_qs.get("reason"), ["idle_timeout"])
+        self.assertEqual(post_logout_qs.get("next"), ["/claims/12/"])
+
+        # Session must also retain force-reauth flag for direct SSO initiation
+        from apps.accounts.ciam_sso import SSO_FORCE_REAUTH_SESSION_KEY
+        self.assertEqual(self.client.session.get(SSO_FORCE_REAUTH_SESSION_KEY), "idle_timeout")
+
+        # API request returns 401 + X-Session-Expired + logout_redirect_url
+        self._start_session(self.sso_user, provider="ciam_sso")
+        session = self.client.session
+        session["last_activity_at"] = int(time.time()) - (16 * 60)
+        session.save()
+        api_res = self.client.get(reverse("notification_feed"), HTTP_ACCEPT="application/json")
+        self.assertEqual(api_res.status_code, 401)
+        self.assertEqual(api_res.headers.get("X-Session-Expired"), "idle_timeout")
+        payload = api_res.json()
+        self.assertIn("https://ciam.windowasia.com/api/v1/oauth/logout", payload.get("logout_redirect_url", ""))
+
+    def test_local_or_break_glass_idle_timeout_falls_back_to_spoke_login(self):
+        self._start_session(self.local_user, provider="local")
+        session = self.client.session
+        session["last_activity_at"] = int(time.time()) - (16 * 60)
+        session.save()
+
+        local_res = self.client.get(reverse("claim_list"))
+        self.assertEqual(local_res.status_code, 302)
+        self.assertTrue(local_res.url.startswith(reverse("login")))
+        self.assertIn("reason=idle_timeout", local_res.url)
+
+        # Even SSO session falls back when Break-Glass is active or SSO disabled
+        self.cfg.ciam_break_glass_active = True
+        self.cfg.save()
+        self._start_session(self.sso_user, provider="ciam_sso")
+        session = self.client.session
+        session["last_activity_at"] = int(time.time()) - (16 * 60)
+        session.save()
+
+        bg_res = self.client.get(reverse("claim_list"))
+        self.assertEqual(bg_res.status_code, 302)
+        self.assertTrue(bg_res.url.startswith(reverse("login")))
+        self.assertIn("reason=idle_timeout", bg_res.url)
+
+    def test_frontend_idle_logout_view_and_manual_logout_behavior(self):
+        # 1. Idle timeout POST /logout/ logs TO-01 and returns JSON logout_redirect_url
+        self._start_session(self.sso_user, provider="ciam_sso")
+        idle_res = self.client.post(
+            reverse("logout"),
+            {"reason": "idle_timeout", "next": "/claims/"},
+            HTTP_ACCEPT="application/json",
+            HTTP_X_FORWARDED_FOR="49.231.185.245",
+        )
+        self.assertEqual(idle_res.status_code, 200)
+        self.assertEqual(idle_res["Cache-Control"], "no-store")
+        data = idle_res.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["reason"], "idle_timeout")
+        self.assertIn("https://ciam.windowasia.com/api/v1/oauth/logout", data["logout_redirect_url"])
+        self.assertIn("full_logout=1", data["logout_redirect_url"])
+
+        to_log = TransactionLog.objects.filter(category="ciam_sso", action="session_idle_timeout").first()
+        self.assertIsNotNone(to_log)
+        self.assertEqual(to_log.ip_address, "49.231.185.245")
+
+        # 2. Manual logout for SSO session still redirects seamlessly to CIAM Portal
+        self._start_session(self.sso_user, provider="ciam_sso")
+        manual_res = self.client.post(reverse("logout"))
+        self.assertEqual(manual_res.status_code, 302)
+        self.assertEqual(manual_res.url, "https://ciam.windowasia.com/portal")
+
+    def test_prompt_login_enforced_after_idle_timeout_and_cleared_after_login(self):
+        import re
+        from html import unescape
+        from apps.accounts.ciam_sso import SSO_FORCE_REAUTH_SESSION_KEY
+
+        # 1. Normal login page must NOT attach prompt=login to SSO button
+        normal_page = self.client.get(reverse("login"))
+        self.assertEqual(normal_page.status_code, 200)
+        normal_match = re.search(r'id="sso-login-button"\s+href="([^"]+)"', normal_page.content.decode("utf-8"))
+        self.assertIsNotNone(normal_match)
+        self.assertNotIn("prompt=login", unescape(normal_match.group(1)))
+        normal_redir = self.client.get(reverse("sso_login_redirect"))
+        self.assertNotIn("prompt=login", normal_redir.url)
+
+        # 2. Idle timeout login page attaches prompt=login & reason=idle_timeout + sets session flag
+        idle_page = self.client.get(reverse("login"), {"reason": "idle_timeout", "next": "/claims/12/"})
+        self.assertEqual(idle_page.status_code, 200)
+        idle_match = re.search(r'id="sso-login-button"\s+href="([^"]+)"', idle_page.content.decode("utf-8"))
+        self.assertIsNotNone(idle_match)
+        sso_href = unescape(idle_match.group(1))
+        self.assertIn("prompt=login", sso_href)
+        self.assertIn("reason=idle_timeout", sso_href)
+        self.assertIn("next=%2Fclaims%2F12%2F", sso_href)
+        self.assertEqual(self.client.session.get(SSO_FORCE_REAUTH_SESSION_KEY), "idle_timeout")
+
+        # 3. sso_login_redirect, sso_start, and POST /api/auth/sso/authorize-url/ all include prompt=login&reason=idle_timeout
+        for endpoint_name in ("sso_login_redirect", "sso_start"):
+            redir = self.client.get(reverse(endpoint_name))
+            self.assertEqual(redir.status_code, 302)
+            qs = parse_qs(urlsplit(redir.url).query)
+            self.assertEqual(qs.get("prompt"), ["login"])
+            self.assertEqual(qs.get("reason"), ["idle_timeout"])
+
+        auth_api_res = self.client.post(
+            reverse("sso_authorize_url"),
+            data=json.dumps({
+                "redirect_uri": "https://pettycash.windowasia.com/auth/callback",
+                "prompt": "login",
+                "reason": "idle_timeout",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(auth_api_res.status_code, 200)
+        api_qs = parse_qs(urlsplit(auth_api_res.json()["authorize_url"]).query)
+        self.assertEqual(api_qs.get("prompt"), ["login"])
+        self.assertEqual(api_qs.get("reason"), ["idle_timeout"])
+
+        # 4. Successful login clears sso_force_reauth_reason
+        with patch("apps.accounts.views.verify_bot_defense", return_value=(True, "", 200)):
+            login_res = self.client.post(
+                reverse("login"),
+                {"username": self.local_user.username, "password": "LocalEmp26!", "login_mode": "local"},
+            )
+        self.assertEqual(login_res.status_code, 302)
+        self.assertNotIn(SSO_FORCE_REAUTH_SESSION_KEY, self.client.session)
+
+    def test_idle_timeout_dialog_renders_ciam_attributes_for_sso_users(self):
+        self._start_session(self.sso_user, provider="ciam_sso")
+        dash_res = self.client.get(reverse("dashboard"))
+        self.assertEqual(dash_res.status_code, 200)
+        self.assertContains(dash_res, 'data-ciam-base-url="https://ciam.windowasia.com"')
+        self.assertContains(dash_res, 'data-is-sso="1"')

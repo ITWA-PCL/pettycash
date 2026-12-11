@@ -1,5 +1,13 @@
 # บันทึกโครงการ: Petty Cash
 
+## 11 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.17.0 (Sec1)
+
+- ซิงก์ `origin/main` (`60239ca`, PR #15) เข้า `Sec1` แล้วแบบ fast-forward และอัปเกรดเป็น **v2.17.0** (ไม่มี migration ใหม่):
+  1. เพิ่ม Coordinated SSO Idle Timeout Logout (`build_ciam_idle_logout_url()` ใน `apps/accounts/ciam_sso.py`, `IdleTimeoutMiddleware`, `logout_view()`, `context_processors.py`, `templates/base.html`, `static/js/idle-timeout.js?v=20261211-01`) ส่งผู้ใช้ SSO ผ่าน `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout&post_logout_redirect_uri=...` และ fallback เป็น `/login/?reason=idle_timeout` สำหรับบัญชี Local / Break-Glass (คง Manual Logout เดิมกลับ CIAM Portal)
+  2. บังคับ `&prompt=login&reason=idle_timeout` ใน `build_sso_authorize_url()`, `login_view()`, `sso_login_redirect()`, `sso_start_view()`, `sso_authorize_url_view()` และ `#sso-login-button` (`templates/registration/login.html`) โดยผูก `sso_force_reauth_reason` ใน session + `sessionStorage` และล้างเมื่อ login สำเร็จ
+  3. ปรับ `CIAM_FRAMEWORK_VERSION = "2.17.0"` (`apps/core/ciam_agent.py`), อัปเดต `docs/blueprint/01-architecture.md`–`05-decisions-and-gotchas.md`, และเพิ่มเทส `IdleTimeoutV217CoordinatedSsoTests` ใน `apps/accounts/tests_security_ciam.py`
+- ผลตรวจในเครื่อง (Windows / SQLite): `.\.venv\Scripts\python.exe manage.py check` (0 issues), `.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run` (`No changes detected`), `.\.venv\Scripts\python.exe manage.py test apps.accounts apps.core -v 2` ผ่านครบ **226/226 tests** (`370.486s`), `apps.core.tests_blueprint` ผ่าน **3/3 tests** (`6.675s`), `git diff --check` ผ่าน — ดำเนินการ commit และ push ขึ้น `origin/Sec1` เรียบร้อยแล้ว (`origin/main` อยู่ที่ `60239ca`)
+
 ## 9 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.16.0 (Sec1)
 
 - อัปเกรด PettyCash จาก v2.13.0 เป็น **v2.16.0** ครบทั้ง 4 เฟส (เว้นหมวด E In-App AI Copilot):
@@ -8,6 +16,7 @@
   3. เพิ่ม Dual-Timer `IdleTimeoutMiddleware` + `POST /api/auth/session/keepalive/` + `static/js/idle-timeout.js` + Warning Modal (ไม่รีเซ็ต `last_activity_at` จาก background polling และไม่ชน `page-loading-overlay`), ตั้งค่าได้ใน `SystemSettingsForm`, `/api/settings/ciam-sso/` และ `system_settings.html`
   4. สร้าง `docs/blueprint/01-architecture.md`–`05-decisions-and-gotchas.md`, `AGENTS.md`, Admin-only System Blueprint APIs (`/api/v1/system/blueprint`, `/api/v1/system/blueprint/export`) + UI (`/settings/system/blueprint/`) พร้อม Audit Logs (`VIEW_SYSTEM_BLUEPRINT`, `EXPORT_SYSTEM_BLUEPRINT`) และปรับ `CIAM_FRAMEWORK_VERSION = "2.16.0"`
 - ผลตรวจในเครื่อง (Windows / SQLite): `manage.py check` (0 issues), `makemigrations --check --dry-run` (`No changes detected`), `manage.py test apps.accounts apps.core -v 2` ผ่าน **221/221 tests** (`403.479s`), และ `apps.accounts apps.core apps.claims` ผ่าน **445/450 tests** (5 errors เป็น Windows temp-file lock / SQLite concurrency lock เดิมใน `apps.claims`)
+- Commit/push ขึ้น `origin/Sec1` แล้วที่ commit `fd4be4d` (31 ไฟล์, `56bd374..fd4be4d` หลัง merge `origin/main` `be706cc` ที่ `029fe1b`); ก้าวต่อไป: เปิด PR เข้า `main` เพื่อตรวจ GitHub Actions (PostgreSQL 17 450 tests), หลัง deploy รัน migration `core.0030_ciam_v216_idle_timeout_and_log_ip` (และ `core.0029` หากยังค้าง) แล้วตรวจเวอร์ชัน `v2.16.0` + Login + Idle Timeout + System Blueprint บน Production
 
 ## 9 ธันวาคม 2026 — ซิงก์ `origin/main` เข้า `Sec1` และตั้งเงื่อนไข `git fetch origin` หลังอ่าน HANDOFF.md
 

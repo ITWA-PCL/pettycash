@@ -1,5 +1,4 @@
 import time
-from urllib.parse import urlencode
 
 from django.contrib.auth import logout as auth_logout
 from django.http import JsonResponse
@@ -7,6 +6,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from apps.core.audit import record_transaction_log
 from apps.core.system_settings import get_system_settings
+from .ciam_sso import SSO_FORCE_REAUTH_SESSION_KEY, build_ciam_idle_logout_url
 from .return_target import remember_setup_target, safe_target
 
 
@@ -108,7 +108,9 @@ class IdleTimeoutMiddleware:
             reason = "idle_timeout" if idle_exceeded else "session_ttl"
             username = user.username
             target = safe_target(request, request.get_full_path())
+            is_sso_session = request.session.get("auth_provider") == "ciam_sso"
             auth_logout(request)
+            request.session[SSO_FORCE_REAUTH_SESSION_KEY] = "idle_timeout"
 
             msg = (
                 f"ระบบตัดเซสชันและออกจากระบบอัตโนมัติเนื่องจากไม่มีการใช้งานเกิน {idle_minutes} นาที (Idle Timeout)"
@@ -130,6 +132,13 @@ class IdleTimeoutMiddleware:
                 request=request,
             )
 
+            logout_redirect_url = build_ciam_idle_logout_url(
+                request,
+                next_path=target,
+                is_sso_session=is_sso_session,
+                config=config,
+            )
+
             if _is_api_request(request):
                 response = JsonResponse(
                     {
@@ -137,6 +146,7 @@ class IdleTimeoutMiddleware:
                         "status": "error",
                         "code": "SESSION_EXPIRED",
                         "reason": reason,
+                        "logout_redirect_url": logout_redirect_url,
                         "detail": (
                             f"เซสชันหมดอายุเนื่องจากไม่มีการใช้งานเกิน {idle_minutes} นาที กรุณาเข้าสู่ระบบใหม่"
                             if idle_exceeded
@@ -149,10 +159,7 @@ class IdleTimeoutMiddleware:
                 response["Cache-Control"] = "no-store"
                 return response
 
-            params = {"reason": "idle_timeout"}
-            if target:
-                params["next"] = target
-            return redirect(f"{reverse('login')}?{urlencode(params)}")
+            return redirect(logout_redirect_url)
 
         if not self._is_background_poll(request.path):
             request.session["last_activity_at"] = now

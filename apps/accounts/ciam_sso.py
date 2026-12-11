@@ -13,10 +13,11 @@ from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.models import Group
 from django.http import HttpRequest
+from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.accounts.return_target import remember_sso_target
+from apps.accounts.return_target import remember_sso_target, safe_target
 from apps.core.audit import log_event, record_transaction_log
 from apps.core.system_settings import get_system_settings
 
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 # Cache JWKS client to avoid fetching on every request
 _jwks_clients = {}
+SSO_FORCE_REAUTH_SESSION_KEY = "sso_force_reauth_reason"
 
 
 def base64url_encode(data: bytes) -> str:
@@ -43,9 +45,47 @@ def generate_pkce_challenge() -> Tuple[str, str]:
     return verifier, challenge
 
 
-def build_sso_authorize_url(request: HttpRequest, redirect_uri: str) -> Tuple[str, str, str]:
+def build_ciam_idle_logout_url(
+    request: HttpRequest,
+    *,
+    next_path: str = "",
+    is_sso_session: bool = False,
+    config=None,
+) -> str:
+    """
+    Build the Coordinated SSO Idle Timeout Logout URL (Central IAM v2.17.0 Section 14.3/14.7).
+    For active SSO sessions (with SSO enabled and Break-Glass off), routes through CIAM
+    end-session logout so the central session is revoked before returning to Spoke /login/.
+    """
+    login_params = {"reason": "idle_timeout"}
+    clean_next = safe_target(request, next_path) if next_path else ""
+    if clean_next:
+        login_params["next"] = clean_next
+    spoke_login_rel = f"{reverse('login')}?{urlencode(login_params)}"
+
+    cfg = config or get_system_settings()
+    ciam_base = (getattr(cfg, "ciam_base_url", "") or "").strip().rstrip("/")
+    if (
+        is_sso_session
+        and bool(getattr(cfg, "ciam_sso_enabled", False))
+        and not bool(getattr(cfg, "ciam_break_glass_active", False))
+        and ciam_base.startswith(("http://", "https://"))
+    ):
+        spoke_login_abs = request.build_absolute_uri(spoke_login_rel)
+        return f"{ciam_base}/api/v1/oauth/logout?{urlencode({'full_logout': '1', 'reason': 'idle_timeout', 'post_logout_redirect_uri': spoke_login_abs})}"
+    return spoke_login_rel
+
+
+def build_sso_authorize_url(
+    request: HttpRequest,
+    redirect_uri: str,
+    *,
+    force_reauth: bool = False,
+    reason: str = "",
+) -> Tuple[str, str, str]:
     """
     Creates PKCE S256 verifier, challenge, state and returns (auth_url, verifier, state).
+    When force_reauth is True or reason == 'idle_timeout', enforces OIDC prompt=login (v2.17.0).
     """
     config = get_system_settings()
     base_url = (config.ciam_base_url or "https://ciam.windowasia.com").rstrip("/")
@@ -68,6 +108,12 @@ def build_sso_authorize_url(request: HttpRequest, redirect_uri: str) -> Tuple[st
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
+    clean_reason = "idle_timeout" if reason == "idle_timeout" else ""
+    if force_reauth or clean_reason == "idle_timeout":
+        params["prompt"] = "login"
+        if clean_reason == "idle_timeout":
+            params["reason"] = "idle_timeout"
+
     auth_url = f"{base_url}/oauth/authorize?{urlencode(params)}"
     return auth_url, verifier, state
 
@@ -330,6 +376,7 @@ def exchange_code_and_login(
 
     # 5. Log in user and record success
     login(request, user)
+    request.session.pop(SSO_FORCE_REAUTH_SESSION_KEY, None)
     now_ts = int(time.time())
     request.session["session_started_at"] = now_ts
     request.session["last_activity_at"] = now_ts

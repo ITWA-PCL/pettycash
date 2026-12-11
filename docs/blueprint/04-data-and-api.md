@@ -55,9 +55,9 @@ erDiagram
 | Channel | Method & Path | Auth | Framework Header |
 | :--- | :--- | :--- | :--- |
 | **A (Settings)** | `GET/PUT /api/settings/ciam-sso/`, `POST .../test-connection/` | `SUPER_ADMIN` session | - |
-| **B (SSO)** | `GET /api/auth/sso/config/`, `POST /api/auth/sso/authorize-url/`, `/auth/sso/callback/`, `/auth/start/`, `POST /api/auth/sso/break-glass-toggle/` | Public (except Break-Glass = Admin) | `framework_version: 2.16.0` |
-| **C (M2M)** | `GET/POST /api/v1/directory/accounts`, `PATCH /api/v1/directory/accounts/<username>/status` (+ `/api/directory/...`) | `X-Management-API-Key` + Origin IP | `X-CIAM-Framework-Version: 2.16.0` |
-| **D (Agent)** | `POST /api/settings/ciam-agent/sync-now/` -> `${ciam_base_url}/api/v1/agent/heartbeat` | `SUPER_ADMIN` -> `X-Spoke-API-Key` | `framework_version: 2.16.0` |
+| **B (SSO)** | `GET /api/auth/sso/config/`, `POST /api/auth/sso/authorize-url/`, `/auth/sso/callback/`, `/auth/start/`, `POST /api/auth/sso/break-glass-toggle/` | Public (except Break-Glass = Admin) | `framework_version: 2.17.0` |
+| **C (M2M)** | `GET/POST /api/v1/directory/accounts`, `PATCH /api/v1/directory/accounts/<username>/status` (+ `/api/directory/...`) | `X-Management-API-Key` + Origin IP | `X-CIAM-Framework-Version: 2.17.0` |
+| **D (Agent)** | `POST /api/settings/ciam-agent/sync-now/` -> `${ciam_base_url}/api/v1/agent/heartbeat` | `SUPER_ADMIN` -> `X-Spoke-API-Key` | `framework_version: 2.17.0` |
 | **F (Bot)** | `GET /api/v1/auth/login-challenge` | Public (`no-store`) | - |
-| **H (Session)** | `POST /api/auth/session/keepalive/` | Authenticated session | `X-Session-Expired` on 401 |
-| **I (Blueprint)** | `GET /api/v1/system/blueprint`, `GET /api/v1/system/blueprint/export` | `SUPER_ADMIN` (`403` otherwise) | `framework_version: 2.16.0` |
+| **H (Session)** | `POST /api/auth/session/keepalive/`, `POST /logout/?reason=idle_timeout` | Authenticated session | `X-Session-Expired` + `logout_redirect_url` |
+| **I (Blueprint)** | `GET /api/v1/system/blueprint`, `GET /api/v1/system/blueprint/export` | `SUPER_ADMIN` (`403` otherwise) | `framework_version: 2.17.0` |

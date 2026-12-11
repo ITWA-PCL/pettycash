@@ -7,6 +7,8 @@
   const keepaliveUrl = dialog.dataset.keepaliveUrl;
   const logoutUrl = dialog.dataset.logoutUrl;
   const loginUrl = dialog.dataset.loginUrl || '/login/';
+  const ciamBaseUrl = (dialog.dataset.ciamBaseUrl || '').replace(/\/+$/, '');
+  const isSso = dialog.dataset.isSso === '1';
   const countdownEl = document.getElementById('idle-countdown-seconds');
   const extendBtn = document.getElementById('idle-extend-btn');
   const logoutBtn = document.getElementById('idle-logout-btn');
@@ -14,6 +16,11 @@
   const idleMs = idleMinutes * 60 * 1000;
   const warningMs = Math.min(idleMs - 1000, warningSeconds * 1000);
   const STORAGE_KEY = 'pettyCashLastActivity';
+  const FORCE_REAUTH_KEY = 'pettyCashForceReauth';
+
+  try {
+    sessionStorage.removeItem(FORCE_REAUTH_KEY);
+  } catch (_) {}
 
   let lastActivity = Date.now();
   let lastRecorded = 0;
@@ -33,25 +40,51 @@
 
   persistActivity(lastActivity);
 
-  const performIdleLogout = async () => {
+  const buildFallbackIdleUrl = (nextPath) => {
+    const absLogin = new URL(loginUrl, window.location.origin);
+    absLogin.searchParams.set('reason', 'idle_timeout');
+    if (nextPath) absLogin.searchParams.set('next', nextPath);
+    if (isSso && ciamBaseUrl) {
+      return `${ciamBaseUrl}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout&post_logout_redirect_uri=${encodeURIComponent(absLogin.toString())}`;
+    }
+    return `${absLogin.pathname}${absLogin.search}`;
+  };
+
+  const performIdleLogout = async (serverRedirectUrl = '') => {
     if (expired) return;
     expired = true;
     if (timerId) clearInterval(timerId);
+    const nextPath = `${window.location.pathname}${window.location.search}`;
     try {
       sessionStorage.clear();
+      sessionStorage.setItem(FORCE_REAUTH_KEY, 'idle_timeout');
       localStorage.removeItem(STORAGE_KEY);
     } catch (_) {}
-    try {
-      await fetch(logoutUrl, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-CSRFToken': csrfToken() },
-        keepalive: true,
-      });
-    } catch (_) {}
-    const nextPath = `${window.location.pathname}${window.location.search}`;
-    window.location.replace(`${loginUrl}?reason=idle_timeout&next=${encodeURIComponent(nextPath)}`);
+    let targetUrl = serverRedirectUrl || '';
+    if (!targetUrl && logoutUrl) {
+      try {
+        const res = await fetch(logoutUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'X-CSRFToken': csrfToken(),
+            'Accept': 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({ reason: 'idle_timeout', next: nextPath }).toString(),
+          keepalive: true,
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data && data.logout_redirect_url) {
+            targetUrl = data.logout_redirect_url;
+          }
+        }
+      } catch (_) {}
+    }
+    window.location.replace(targetUrl || buildFallbackIdleUrl(nextPath));
   };
+  window.__performIdleLogout = performIdleLogout;
 
   const extendSession = async () => {
     if (expired || !keepaliveUrl) return;
@@ -66,7 +99,8 @@
         },
       });
       if (res.status === 401) {
-        await performIdleLogout();
+        const payload = await res.json().catch(() => ({}));
+        await performIdleLogout(payload.logout_redirect_url || '');
         return;
       }
       if (res.ok) {

@@ -1,6 +1,7 @@
 import json
 import secrets
 import time
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout as auth_logout, update_session_auth_hash
@@ -23,7 +24,12 @@ from .password_policy import invalidate_user_sessions
 from .roles import SUPER_ADMIN
 from .ad_auth import ADGatewayError, verify_ad_credentials
 from .bot_defense import create_login_challenge, extract_client_ip, verify_bot_defense
-from .ciam_sso import build_sso_authorize_url, exchange_code_and_login
+from .ciam_sso import (
+    SSO_FORCE_REAUTH_SESSION_KEY,
+    build_ciam_idle_logout_url,
+    build_sso_authorize_url,
+    exchange_code_and_login,
+)
 from apps.core.telegram import build_telegram_text, send_telegram_message, telegram_is_configured
 from apps.core.audit import log_event, record_transaction_log
 from apps.core.ciam_agent import CIAM_FRAMEWORK_VERSION, PROTECTED_ACCOUNTS, fetch_local_accounts, provision_ciam_user
@@ -61,6 +67,32 @@ def login_challenge_view(request):
     return response
 
 
+def _build_sso_login_href(next_url: str, force_reauth: bool) -> str:
+    params = {}
+    if next_url:
+        params["next"] = next_url
+    if force_reauth:
+        params["prompt"] = "login"
+        params["reason"] = "idle_timeout"
+    base = reverse("sso_login_redirect")
+    return f"{base}?{urlencode(params)}" if params else base
+
+
+def _extract_reauth_flags(request, body=None):
+    payload = body if isinstance(body, dict) else {}
+    raw_prompt = payload.get("prompt") or request.POST.get("prompt") or request.GET.get("prompt") or ""
+    raw_reason = (
+        payload.get("reason")
+        or request.POST.get("reason")
+        or request.GET.get("reason")
+        or request.session.get(SSO_FORCE_REAUTH_SESSION_KEY)
+        or ""
+    )
+    clean_reason = "idle_timeout" if str(raw_reason).strip() == "idle_timeout" else ""
+    force_reauth = (str(raw_prompt).strip() == "login") or (clean_reason == "idle_timeout")
+    return force_reauth, clean_reason
+
+
 def login_view(request):
     error = None
     next_url = safe_target(
@@ -82,6 +114,12 @@ def login_view(request):
     # If incoming request is a callback with SSO code / state, bounce to callback view
     if (request.GET.get("code") or request.POST.get("code")) and (request.GET.get("state") or request.POST.get("state")):
         return sso_callback_view(request)
+
+    if idle_timeout_notice:
+        request.session[SSO_FORCE_REAUTH_SESSION_KEY] = "idle_timeout"
+    sso_force_reauth = idle_timeout_notice or (request.session.get(SSO_FORCE_REAUTH_SESSION_KEY) == "idle_timeout")
+    sso_login_href = _build_sso_login_href(next_url, sso_force_reauth)
+
     if request.method == "POST":
         # Enterprise Bot Defense (Layer 1, 2, 3 - Section 12 v2.16.0)
         passed, bot_error, status_code = verify_bot_defense(request)
@@ -110,6 +148,8 @@ def login_view(request):
                     "sso_enabled": config.ciam_sso_enabled,
                     "break_glass_active": config.ciam_break_glass_active,
                     "idle_timeout_notice": idle_timeout_notice,
+                    "sso_force_reauth": sso_force_reauth,
+                    "sso_login_href": sso_login_href,
                     "login_challenge": create_login_challenge()["challenge_token"],
                 },
                 status=status_code,
@@ -146,6 +186,7 @@ def login_view(request):
 
         if user is not None:
             login(request, user)
+            request.session.pop(SSO_FORCE_REAUTH_SESSION_KEY, None)
             now_ts = int(time.time())
             request.session["session_started_at"] = now_ts
             request.session["last_activity_at"] = now_ts
@@ -185,6 +226,8 @@ def login_view(request):
             "sso_enabled": config.ciam_sso_enabled,
             "break_glass_active": config.ciam_break_glass_active,
             "idle_timeout_notice": idle_timeout_notice,
+            "sso_force_reauth": sso_force_reauth,
+            "sso_login_href": sso_login_href,
             "login_challenge": create_login_challenge()["challenge_token"],
         },
     )
@@ -256,15 +299,24 @@ def sso_authorize_url_view(request):
         )
 
     redirect_uri = request.POST.get("redirect_uri")
-    if not redirect_uri and request.body:
+    body = None
+    if request.body:
         try:
-            body = json.loads(request.body)
-            if isinstance(body, dict):
-                redirect_uri = body.get("redirect_uri")
+            parsed = json.loads(request.body)
+            if isinstance(parsed, dict):
+                body = parsed
+                if not redirect_uri:
+                    redirect_uri = body.get("redirect_uri")
         except (ValueError, TypeError):
-            pass
+            body = None
     redirect_uri = redirect_uri or request.build_absolute_uri(reverse("sso_callback"))
-    auth_url, verifier, state = build_sso_authorize_url(request, redirect_uri)
+    force_reauth, clean_reason = _extract_reauth_flags(request, body=body)
+    auth_url, verifier, state = build_sso_authorize_url(
+        request,
+        redirect_uri,
+        force_reauth=force_reauth,
+        reason=clean_reason,
+    )
     return JsonResponse({
         "authorize_url": auth_url,
         "code_verifier": verifier,
@@ -275,14 +327,26 @@ def sso_authorize_url_view(request):
 def sso_login_redirect(request):
     """Browser initiation for SSO login."""
     redirect_uri = request.build_absolute_uri(reverse("sso_callback"))
-    auth_url, _, _ = build_sso_authorize_url(request, redirect_uri)
+    force_reauth, clean_reason = _extract_reauth_flags(request)
+    auth_url, _, _ = build_sso_authorize_url(
+        request,
+        redirect_uri,
+        force_reauth=force_reauth,
+        reason=clean_reason,
+    )
     return redirect(auth_url)
 
 
 def sso_start_view(request):
     """RFC 9700 Seamless SSO Initiation Bounce Endpoint (Section B.3)."""
     redirect_uri = request.build_absolute_uri(reverse("sso_callback"))
-    auth_url, _, _ = build_sso_authorize_url(request, redirect_uri)
+    force_reauth, clean_reason = _extract_reauth_flags(request)
+    auth_url, _, _ = build_sso_authorize_url(
+        request,
+        redirect_uri,
+        force_reauth=force_reauth,
+        reason=clean_reason,
+    )
     return redirect(auth_url)
 
 
@@ -400,10 +464,58 @@ def session_keepalive_view(request):
 
 
 def logout_view(request):
-    """Seamless Logout: SSO users return to Portal, local users return to login (Section 5.3)."""
+    """
+    Seamless & Coordinated Logout (Section 5.3 & v2.17.0 Section 14.3/14.7):
+    - Idle timeout logout: revokes Spoke session, sets re-auth flag, logs TO-01 if needed,
+      and routes SSO users through CIAM Coordinated Logout (or returns JSON logout_redirect_url).
+    - Manual logout: SSO users return to CIAM Portal, local users return to /login/.
+    """
     is_sso = request.session.get("auth_provider") == "ciam_sso"
     portal_url = request.session.get("ciam_portal_url") or "https://ciam.windowasia.com/portal"
+    was_authenticated = request.user.is_authenticated
+    username = request.user.username if was_authenticated else ""
+    reason = (request.POST.get("reason") or request.GET.get("reason") or "").strip()
+    next_raw = request.POST.get("next") or request.GET.get("next") or ""
+
     auth_logout(request)
+
+    if reason == "idle_timeout":
+        request.session[SSO_FORCE_REAUTH_SESSION_KEY] = "idle_timeout"
+        config = get_system_settings()
+        if was_authenticated:
+            idle_minutes = max(5, int(getattr(config, "ciam_idle_timeout_minutes", 30) or 30))
+            record_transaction_log(
+                category="ciam_sso",
+                action="session_idle_timeout",
+                status="info",
+                message=f"ระบบตัดเซสชันและออกจากระบบอัตโนมัติเนื่องจากไม่มีการใช้งานเกิน {idle_minutes} นาที (Idle Timeout)",
+                details={
+                    "idle_minutes": idle_minutes,
+                    "reason": "idle_timeout",
+                    "source": "client_countdown",
+                    "user": username,
+                },
+                triggered_by="system:idle_timeout",
+                request=request,
+            )
+        next_path = safe_target(request, next_raw)
+        logout_redirect_url = build_ciam_idle_logout_url(
+            request,
+            next_path=next_path,
+            is_sso_session=is_sso,
+            config=config,
+        )
+        accept = (request.headers.get("Accept") or "").lower()
+        if "application/json" in accept or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            response = JsonResponse({
+                "ok": True,
+                "reason": "idle_timeout",
+                "logout_redirect_url": logout_redirect_url,
+            })
+            response["Cache-Control"] = "no-store"
+            return response
+        return redirect(logout_redirect_url)
+
     if is_sso:
         return redirect(portal_url)
     return redirect("login")
