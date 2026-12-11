@@ -9,7 +9,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.utils import timezone
 from PIL import Image
 
-from apps.core.models import BusinessUnit
+from apps.core.models import BusinessUnit, LineContact
 from .models import User
 from .password_policy import apply_local_password, validate_local_password
 from .roles import ACCOUNTANT, ACCOUNTING_APPROVER, REQUESTER, ROLE_NAMES, SUPERVISOR_APPROVER
@@ -150,7 +150,17 @@ class SignatureSetupForm(forms.ModelForm):
         return user
 
 
+class LineContactSelect(forms.Select):
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        if value and hasattr(value, 'instance'):
+            option['attrs']['data-line-id'] = value.instance.line_user_id
+        return option
+
+
 class UserManagementForm(forms.ModelForm):
+    line_contact = forms.ModelChoiceField(queryset=LineContact.objects.none(), required=False,
+        label='เลือกบัญชี LINE ที่เพิ่มเพื่อน', empty_label='เลือกบัญชี LINE', widget=LineContactSelect)
     business_unit = forms.ChoiceField(label="BU", required=False)
     password = forms.CharField(
         label="รหัสผ่านชั่วคราว",
@@ -161,13 +171,14 @@ class UserManagementForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ("username", "first_name", "last_name", "email", "position_level", "business_unit", "department", "work_location", "supervisor", "accounting_manager", "accountant", "alternate_payer", "telegram_user_id", "telegram_notifications_enabled", "is_ad_auth", "groups", "is_active")
+        fields = ("username", "first_name", "last_name", "email", "job_title", "position_level", "business_unit", "department", "work_location", "supervisor", "accounting_manager", "accountant", "alternate_payer", "notification_channel", "line_user_id", "telegram_user_id", "telegram_notifications_enabled", "is_ad_auth", "groups", "is_active")
         labels = {
             "username": "ชื่อผู้ใช้", "first_name": "ชื่อ", "last_name": "นามสกุล", "email": "อีเมล",
             "business_unit": "BU", "department": "แผนก", "work_location": "สถานที่ทำงาน",
             "position_level": "ระดับตำแหน่ง",
             "supervisor": "ผู้อนุมัติ", "accounting_manager": "ผู้จัดการบัญชี", "accountant": "เจ้าหน้าที่บัญชี",
             "telegram_user_id": "Telegram User ID", "telegram_notifications_enabled": "เปิดรับการแจ้งเตือนผ่าน Telegram",
+            "notification_channel": "ช่องทางแจ้งเตือนของผู้ใช้นี้", "line_user_id": "LINE User ID",
             "is_ad_auth": "ใช้ Username นี้สำหรับ Login ด้วย Active Directory",
             "groups": "Role", "is_active": "เปิดใช้งานบัญชี",
         }
@@ -176,6 +187,14 @@ class UserManagementForm(forms.ModelForm):
     def __init__(self, *args, creating=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.creating = creating
+        self.fields['notification_channel'].required = False
+        from apps.core.line_contacts import available_contacts
+        self.fields['line_contact'].queryset = available_contacts(self.instance.pk)
+        self.fields['line_contact'].empty_label = 'ใช้บัญชีที่ผูกไว้เดิม' if self.instance.line_user_id else 'เลือกบัญชี LINE'
+        if self.instance.pk and self.instance.line_user_id:
+            contact = self.fields['line_contact'].queryset.filter(line_user_id=self.instance.line_user_id).first()
+            if contact:
+                self.initial['line_contact'] = contact.pk
         bu_codes = list(BusinessUnit.objects.order_by("code").values_list("code", flat=True))
         if self.instance.pk and self.instance.business_unit and self.instance.business_unit not in bu_codes:
             bu_codes.append(self.instance.business_unit)
@@ -188,6 +207,8 @@ class UserManagementForm(forms.ModelForm):
         self.fields["accounting_manager"].queryset = active_users.filter(groups__name=ACCOUNTING_APPROVER).distinct()
         self.fields["accountant"].queryset = active_users.filter(groups__name=ACCOUNTANT).distinct()
         self.fields["alternate_payer"].queryset = active_users.filter(groups__name=ACCOUNTANT).distinct()
+        for field_name in ('supervisor', 'accounting_manager', 'accountant', 'alternate_payer'):
+            self.fields[field_name].label_from_instance = lambda user: user.name_with_position
         if self.instance.pk:
             for field_name in ("supervisor", "accounting_manager", "accountant", "alternate_payer"):
                 self.fields[field_name].queryset = self.fields[field_name].queryset.exclude(pk=self.instance.pk)
@@ -196,6 +217,9 @@ class UserManagementForm(forms.ModelForm):
         else:
             self.fields["password"].help_text = "เว้นว่างไว้หากไม่ต้องการรีเซ็ตรหัสผ่าน (หากระบุรหัสผ่านชั่วคราว ผู้ใช้จะถูกบังคับเปลี่ยนเมื่อเข้าใช้งานครั้งถัดไป)"
         self.password_was_reset = False
+
+    def clean_line_user_id(self):
+        return (self.cleaned_data.get('line_user_id') or '').strip() or None
 
     def save(self, commit=True):
         user = super().save(commit=False)
@@ -220,6 +244,10 @@ class UserManagementForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        cleaned_data['notification_channel'] = cleaned_data.get('notification_channel') or self.instance.notification_channel or User.NotificationChannel.TELEGRAM
+        contact = cleaned_data.get('line_contact')
+        if contact and cleaned_data['notification_channel'] == User.NotificationChannel.LINE:
+            cleaned_data['line_user_id'] = contact.line_user_id
         password = cleaned_data.get("password")
         is_ad = cleaned_data.get("is_ad_auth")
         username = cleaned_data.get("username") or (self.instance.username if self.instance else "")
@@ -265,7 +293,9 @@ class UserManagementForm(forms.ModelForm):
                     continue
                 if not cleaned_data.get(field_name):
                     self.add_error(field_name, "กรุณากำหนดสายอนุมัติสำหรับผู้ขอเบิก")
-        if cleaned_data.get("telegram_notifications_enabled") and not cleaned_data.get("telegram_user_id"):
+        if cleaned_data.get('notification_channel') == User.NotificationChannel.LINE and not cleaned_data.get('line_user_id'):
+            self.add_error('line_contact', 'กรุณาเลือกบัญชี LINE ที่เพิ่มเพื่อนก่อนบันทึก')
+        if cleaned_data.get('notification_channel') != User.NotificationChannel.LINE and cleaned_data.get("telegram_notifications_enabled") and not cleaned_data.get("telegram_user_id"):
             self.add_error("telegram_user_id", "กรุณาระบุ Telegram User ID ก่อนเปิดการแจ้งเตือน")
         return cleaned_data
 
@@ -273,7 +303,7 @@ class UserManagementForm(forms.ModelForm):
 class ProfileDetailsForm(forms.ModelForm):
     class Meta:
         model = User
-        fields = ("first_name", "last_name", "email", "telegram_user_id")
+        fields = ("first_name", "last_name", "email", "job_title", "telegram_user_id")
         labels = {
             "first_name": "ชื่อ",
             "last_name": "นามสกุล",

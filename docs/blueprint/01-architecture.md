@@ -44,3 +44,11 @@ flowchart TD
 
 - **Server Infrastructure (`.env` / `production.env`):** `DJANGO_SECRET_KEY`, `DJANGO_SECRET_KEY_FALLBACKS`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `POSTGRES_*`, `REDIS_URL`, `PUBLIC_BASE_URL`, `PC_INTEGRATIONS_ENABLED`, `PC_SCHEDULERS_ENABLED`.
 - **Dynamic Runtime Settings (`core_systemsettings` DB table — Zero `.env` Dependency):** `ciam_base_url`, `ciam_client_id`, `ciam_client_secret` (encrypted), `ciam_m2m_key` (encrypted), `ciam_sso_enabled`, `ciam_break_glass_active`, `ciam_auto_provision_group`, `ciam_session_ttl_minutes`, `ciam_idle_timeout_minutes`, `ciam_idle_warning_seconds`, `ad_gateway_url`, `ad_secret_key` (encrypted), `telegram_bot_token` (encrypted), `telegram_webhook_secret` (encrypted).
+
+## 5. LINE และ SMTP (11 ธันวาคม 2026)
+
+- `apps/core/line.py` ส่ง LINE Messaging API ตามช่องทางที่แอดมินเลือกในผู้ใช้ `apps/claims/line_webhook.py` รับ signed webhook แบบ private chat ผ่าน gateway เดิม คง CIAM/AD และสิทธิ์คำขอเดิม
+- OA contact เก็บเฉพาะ event ที่ตรวจลายเซ็นแล้ว แอดมินเลือกผูกกับผู้ใช้ ไม่ผูกผู้เพิ่มเพื่อนคนแรกอัตโนมัติ LINE token/secret เก็บใน `SystemSettings` แบบเข้ารหัสและปิดค่าเริ่มต้น
+- SMTP ใช้ `apps/core/email_digest.py` และ Django SMTP backend กรอก Host/Port/STARTTLS หรือ SSL/Username/Password/From ผ่านหน้าเว็บ `smtp_password` เก็บเข้ารหัส ไม่ต้องเพิ่มค่าการเชื่อมต่ออีเมลใน `.env`
+- คำสั่ง `send_daily_pending_reminders --if-due` ในตัวรันเดิมตรวจทุก 300 วินาที ส่งอีเมลรายบุคคลและสรุปรวมเพิ่มเติมแทนรายวัน Telegram/LINE `auto_confirm_receipts` และ `log-cleanup` ยังเป็นงานแยกตามหน้าที่เดิม
+- PWA/Web Push/ตัวเลขบนไอคอนยังไม่ติดตั้ง ชุดนี้ไม่เปลี่ยน runtime เป็นแอปมือถือ

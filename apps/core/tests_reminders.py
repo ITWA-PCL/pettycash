@@ -26,9 +26,9 @@ class DailyPendingReminderTests(TestCase):
             purpose="ทดสอบแจ้งเตือน", status=status,
         )
 
-    @patch("apps.core.management.commands.send_daily_pending_reminders.send_telegram_group_notification", return_value=True)
-    @patch("apps.core.management.commands.send_daily_pending_reminders.send_telegram_notification", return_value=True)
-    def test_sends_one_daily_summary_per_responsible_user_and_group(self, direct, group):
+    @patch("apps.core.telegram.send_telegram_group_notification", return_value=True)
+    @patch("apps.core.telegram.send_telegram_notification", return_value=True)
+    def test_daily_notifications_do_not_fall_back_to_telegram_when_email_is_disabled(self, direct, group):
         self.make_claim(ClaimRequest.Status.DRAFT, "BR-001")
         self.make_claim(ClaimRequest.Status.PENDING_SUPERVISOR, "BR-002")
         self.make_claim(ClaimRequest.Status.PAID, "BR-003")
@@ -36,15 +36,12 @@ class DailyPendingReminderTests(TestCase):
 
         call_command("send_daily_pending_reminders", "--force", stdout=StringIO())
 
-        self.assertEqual(direct.call_count, 2)
-        self.assertEqual({call.args[0].username for call in direct.call_args_list}, {"requester", "supervisor"})
-        group.assert_called_once()
-        self.assertIn("3 รายการ", group.call_args.args[1])
-        self.assertNotIn("เสร็จสิ้น", group.call_args.args[1])
+        direct.assert_not_called()
+        group.assert_not_called()
 
-    @patch("apps.core.management.commands.send_daily_pending_reminders.send_telegram_group_notification")
-    @patch("apps.core.management.commands.send_daily_pending_reminders.send_telegram_notification")
-    def test_scheduled_run_is_recorded_and_not_sent_twice(self, direct, group):
+    @patch("apps.core.telegram.send_telegram_group_notification")
+    @patch("apps.core.telegram.send_telegram_notification")
+    def test_disabled_email_schedule_does_not_create_legacy_chat_marker(self, direct, group):
         self.make_claim(ClaimRequest.Status.PENDING_PAYMENT, "BR-005")
         configuration = get_system_settings()
         configuration.daily_reminder_time = time(0, 0)
@@ -53,6 +50,6 @@ class DailyPendingReminderTests(TestCase):
         call_command("send_daily_pending_reminders", "--if-due", stdout=StringIO())
         call_command("send_daily_pending_reminders", "--if-due", stdout=StringIO())
 
-        self.assertEqual(DailyReminderRun.objects.filter(run_date=timezone.localdate()).count(), 1)
-        self.assertEqual(direct.call_count, 1)
-        self.assertEqual(group.call_count, 1)
+        self.assertEqual(DailyReminderRun.objects.filter(run_date=timezone.localdate()).count(), 0)
+        direct.assert_not_called()
+        group.assert_not_called()

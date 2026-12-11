@@ -11,6 +11,7 @@
     <link rel="icon" type="image/png" href="{% static 'img/Petty Cash Form.png' %}">
     <link rel="apple-touch-icon" href="{% static 'img/Petty Cash Form.png' %}">
     <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261209-01">
+    <link rel="stylesheet" href="{% static 'css/date-picker.css' %}?v=20261209-01">
     <script src="{% static 'js/searchable-select.js' %}?v=20261019-01"></script>
   </head>
   <body>
@@ -32,7 +33,7 @@
                 {% if unread_notification_count %}<form method="post" action="{% url 'mark_notifications_read' %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}"><button type="submit">อ่านทั้งหมด</button></form>{% endif %}
               </div>
               {% for notification in unread_notifications %}
-                <a href="{% url 'notification_open' notification.id %}" data-no-partial-navigation><strong>{{ notification.title }}</strong><span>{{ notification.message }}</span><small>{{ notification.created_at|date:"j M H:i" }}</small></a>
+                <a href="{% url 'notification_open' notification.id %}" data-no-partial-navigation><strong>{{ notification.title }}</strong><span>{{ notification.message }}</span><small>{{ notification.created_at|date:"d/m/Y H:i" }}</small></a>
               {% empty %}
                 <p>ยังไม่มีการแจ้งเตือนใหม่</p>
               {% endfor %}
@@ -239,6 +240,8 @@
     <script src="{% static 'js/page-navigation.js' %}?v=20261110-01"></script>
     <script src="{% static 'js/telegram-reminder.js' %}?v=20261120-02"></script>
     {% if user.is_authenticated %}<script src="{% static 'js/idle-timeout.js' %}?v=20261211-01" defer></script>{% endif %}
+    <script src="{% static 'js/line-settings.js' %}?v=20261204-01"></script>
+    <script src="{% static 'js/date-picker.js' %}?v=20261209-01"></script>
     <script>
       (() => {
         const topbar = document.querySelector('.topbar');

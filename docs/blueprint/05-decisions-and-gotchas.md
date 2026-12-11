@@ -24,3 +24,13 @@
 - [ ] `.venv\Scripts\python.exe manage.py test apps.accounts apps.core apps.claims` passes 100%
 - [ ] `docs/blueprint/*.md` updated to match any code/API/model changes and contains **zero secrets**
 - [ ] `git diff --check` clean and `git status` contains no `.env`, DB dumps, or credential files
+
+## 4. LINE/SMTP และการนำขึ้นจริง (11 ธันวาคม 2026)
+
+- `main` ปัจจุบันมี CIAM v2.16.0; งาน Flow นี้รวมจาก main โดยคง HMAC login challenge, session timeout, IP audit และ Blueprint ไว้ ห้ามแก้เลข migration CIAM0030 ที่ติดตั้งแล้ว ใช้ merge migration0034 เพื่อปิดสองใบของกราฟ
+- ค่ารหัสผ่าน/OA mapping/SMTP/profile email ในฐาน local ไม่ตาม Git ไป VPS ต้องตั้งผ่านเว็บ VPS และรักษา Django Secret Key เดิม ไม่ import ฐาน local ทับฐาน UAT/production
+- Push process-flow ส่งตรวจ PR ตามข้อตกลงของผู้ใช้ในงาน Flow ไม่ merge/deploy เอง ข้อกำหนด Sec1 ใน SOP เดิมเป็น branch งาน Security ของอีกฝ่าย; การทำงานครั้งนี้ใช้ process-flow ตามคำสั่งผู้ใช้ที่ยืนยันไว้
+- สวิตช์รายวันไม่เริ่ม container ให้เอง VPS ต้องมีตัวรันคำสั่งทุก5นาที หรือเปิด schedulers profile ผ่าน launcher ที่ติดตั้งจริง บริการ daily-reminders เดิมยังมี auto-confirm receipts ด้วย ต้องตรวจใบครบกำหนดก่อนเปิดบริการ
+- OA หนึ่งใช้ webhook URL เดียว เลือก local หรือ VPS ให้ตรงข้อความและฐานของปุ่มเก่า LINE แก้/ลบปุ่ม Flex เก่าไม่ได้ แต่ตรวจสิทธิ์และ context ป้องกันกดซ้ำได้
+- การบันทึก SMTP ไม่ส่งอีเมล ปุ่มทดสอบใช้ค่าที่บันทึกแล้วและส่งไปอีเมลเดียว รายบุคคลไม่มีงานไม่ส่ง; สรุปรวมมีได้เพิ่มตามผู้รับที่กำหนด SMTP SUCCESS หมายถึง server รับ ไม่ใช่ยืนยัน inbox/read และ network/process ล้มหลัง server รับอาจทำให้เกิด retry ตามข้อจำกัด SMTP
+- ยังค้าง UAT SMTP จริง (Inbox/Spam/ภาษาไทย/ลิงก์) และเปิดตัวรันบน VPS ทั้งสองอย่างไม่ถือว่าผ่านจาก unit test หรือการ push

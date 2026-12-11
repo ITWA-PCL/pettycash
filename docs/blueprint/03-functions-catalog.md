@@ -41,3 +41,18 @@
 | `telegram_webhook` (`/telegram/webhook/`) | `apps/claims/views.py` | Handles Telegram inline approval callbacks, `/start`, and `my_chat_member` updates |
 | `auto_confirm_receipts`, `send_daily_pending_reminders`, `cleanup_expired_logs` | `apps/core/management/commands/` | Scheduled background jobs (`127.0.0.1 (SYSTEM)` audit context) |
 | `audit_local_passwords` | `apps/accounts/management/commands/` | Read-only audit of local account `password_changed_at` & session impact |
+
+## 4. ช่องทาง LINE, SMTP และวันที่ (11 ธันวาคม 2026)
+
+| Endpoint / Symbol | Module | หน้าที่และสิทธิ์ |
+| :--- | :--- | :--- |
+| `POST /line/webhook/` | `apps/claims/line_webhook.py` | ตรวจ HMAC raw body, event dedup, private identity, prompt context, actor/claim lock และสิทธิ์ก่อนใช้คำสั่งอนุมัติเดิม; ไม่ใช้ CSRF เพราะเป็น signed webhook |
+| `GET /users/line/contacts/` | `apps/core/line_contacts.py` | Admin-only/no-store แสดงชื่อเพื่อนใน OA ปัจจุบันที่ยังไม่ผูกกับบัญชีอื่น |
+| `POST /users/line/test/` | `apps/claims/line_webhook.py` | Admin/CSRF ส่งทดสอบให้บัญชีที่ระบุ ไม่เปลี่ยนคำขอ |
+| `GET/POST /settings/system/email/` | `apps/core/email_views.py`, `email_forms.py` | Admin-only/CSRF/no-store บันทึก SMTP ผู้รับและเวลา ไม่ส่งเมื่อลงค่า ไม่แสดงรหัสผ่านเดิม |
+| `GET /settings/system/email/preview/?user=<id>` | `apps/core/email_views.py` | Admin-only/no-store ตัวอย่างของคนที่เลือก; ไม่ส่งและไม่กินรอบจริง ไม่ระบุ user เป็นสรุปรวม |
+| `POST /settings/system/email/test/` | `apps/core/email_views.py` | Admin/CSRF ส่ง [ทดสอบ] ไปอีเมลเดียวที่กรอก เลือกตัวอย่างรายบุคคลได้ |
+| `pending_recipients`, `responsible_user` | `apps/claims/pending_work.py` | อ่านผู้รับผิดชอบปัจจุบัน หลายเจ้าของ Budget และ CFO รับทราบ ไม่เปลี่ยนสถานะคำขอ |
+| `run_daily_digest` | `apps/core/email_digest.py` | SMTP รายวัน per-user/optional overview; heartbeat, row lock, retry เฉพาะไม่สำเร็จ ไม่ส่งรายวัน Telegram/LINE |
+| `parse_user_date`, `display_date` | `apps/core/dates.py` | dd/mm/yyyy ค.ศ. รองรับ URL เก่า ISO/พิมพ์8หลัก กรองวันที่ผิดโดยไม่ทำ500 |
+| `date-picker.js` | `static/js/date-picker.js` | ปฏิทินชื่อเดือนภาษาไทย ปี ค.ศ. ทุกช่องวันที่ รองรับ partial navigation/mobile |

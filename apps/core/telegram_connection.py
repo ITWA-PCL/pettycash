@@ -37,7 +37,7 @@ def reminder_context(request):
     if not config.telegram_enabled or not token:
         return {}
     user = request.user
-    if not user.telegram_user_id or not user.telegram_notifications_enabled:
+    if user.notification_channel == 'LINE' or not user.telegram_user_id or not user.telegram_notifications_enabled:
         return {}
     connected = TelegramBotContact.objects.filter(
         bot_key=bot_key(token), telegram_user_id=str(user.telegram_user_id).strip(),
@@ -101,7 +101,7 @@ def check_connection(request):
     config = get_system_settings()
     token = config.telegram_bot_token or settings.TELEGRAM_BOT_TOKEN
     user = request.user
-    if not config.telegram_enabled or not token or not user.telegram_user_id or not user.telegram_notifications_enabled:
+    if user.notification_channel == 'LINE' or not config.telegram_enabled or not token or not user.telegram_user_id or not user.telegram_notifications_enabled:
         return JsonResponse({'ok': True, 'show_reminder': False})
     identity = str(user.telegram_user_id).strip()
     if TelegramBotContact.objects.filter(bot_key=bot_key(token), telegram_user_id=identity,

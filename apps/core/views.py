@@ -134,10 +134,8 @@ def business_unit_delete(request, bu_id):
 
 
 def _monitor_date(value, fallback):
-    try:
-        return date.fromisoformat(value) if value else fallback
-    except ValueError:
-        return fallback
+    from .dates import parse_user_date
+    return parse_user_date(value) or fallback
 
 
 def _audit_search_key(value):
@@ -330,7 +328,7 @@ def notification_feed(request):
             "title": notification.title,
             "message": notification.message,
             "link": reverse("notification_open", kwargs={"notification_id": notification.pk}),
-            "created_at": timezone.localtime(notification.created_at).strftime("%d/%m %H:%M"),
+            "created_at": timezone.localtime(notification.created_at).strftime("%d/%m/%Y %H:%M"),
         }
         for notification in unread[:5]
     ]
@@ -365,7 +363,10 @@ def system_settings(request):
     from .telegram import telegram_is_configured
     from .integrations import telegram_secret
     base_url = public_base_url()
+    from .line import configured as line_configured
     response = render(request, "core/system_settings.html", {"form": form,
+        "line_ready": line_configured(),
+        "line_webhook_url": f"{base_url}/line/webhook/" if base_url else '',
         "ad_ready": ad_gateway_is_configured(),
         "telegram_ready": telegram_is_configured() and bool(telegram_secret()) and base_url.startswith('https://'),
         "webhook_url": f"{base_url}/telegram/webhook/" if base_url else ''})
@@ -445,7 +446,7 @@ def system_overview(request):
     day = date_from
     while day <= date_to:
         count = daily_counts.get(day, 0)
-        daily_series.append({"label": day.strftime("%d/%m"), "full_label": day.strftime("%d/%m/%Y"), "count": count, "height": max(5, round((count / max_daily_count) * 100)) if count else 3})
+        daily_series.append({"label": day.strftime("%d/%m/%Y"), "full_label": day.strftime("%d/%m/%Y"), "count": count, "height": max(5, round((count / max_daily_count) * 100)) if count else 3})
         day += timedelta(days=1)
 
     status_counts = dict(claims.values("status").annotate(total=Count("id")).values_list("status", "total"))
@@ -483,7 +484,7 @@ def system_overview(request):
     except Exception:
         database_ok = False
     return render(request, "core/system_overview.html", {
-        "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "selected_requester": selected_requester, "selected_status": selected_status,
+        "date_from": date_from.strftime('%d/%m/%Y'), "date_to": date_to.strftime('%d/%m/%Y'), "selected_requester": selected_requester, "selected_status": selected_status,
         "requesters": User.objects.filter(claim_requests__isnull=False).distinct().order_by("first_name", "last_name", "username"), "statuses": [(code, label) for code, label, _ in MONITOR_STATUS_META],
         "claim_count": claim_count, "requested_total": requested_total, "actual_total": actual_total, "completed_count": completed_count, "completion_rate": completion_rate,
         "daily_series": daily_series, "status_breakdown": status_breakdown, "status_gradient": status_gradient, "current_queue_total": current_queue_total, "queue_breakdown": queue_breakdown,
@@ -564,8 +565,9 @@ def admin_operations(request):
     audit_query = request.GET.get("audit_q", "").strip()
     audit_action = request.GET.get("audit_action", "").strip()
     audit_actor = request.GET.get("audit_actor", "")
-    audit_date_from = request.GET.get("audit_date_from", "")
-    audit_date_to = request.GET.get("audit_date_to", "")
+    from .dates import display_date, parse_user_date
+    audit_date_from = display_date(request.GET.get("audit_date_from", ""))
+    audit_date_to = display_date(request.GET.get("audit_date_to", ""))
     if audit_query:
         search_key = _audit_search_key(audit_query)
         matching_actions = [action for action, label in AUDIT_ACTION_LABELS.items() if search_key in _audit_search_key(label) or search_key in _audit_search_key(action)]
@@ -577,9 +579,9 @@ def admin_operations(request):
     if audit_actor:
         audit_logs = audit_logs.filter(Q(actor__username__icontains=audit_actor) | Q(actor__first_name__icontains=audit_actor) | Q(actor__last_name__icontains=audit_actor))
     if audit_date_from:
-        audit_logs = audit_logs.filter(created_at__date__gte=audit_date_from)
+        audit_logs = audit_logs.filter(created_at__date__gte=parse_user_date(audit_date_from))
     if audit_date_to:
-        audit_logs = audit_logs.filter(created_at__date__lte=audit_date_to)
+        audit_logs = audit_logs.filter(created_at__date__lte=parse_user_date(audit_date_to))
     audit_logs, page_obj, page_size, query_params = paginate(request, audit_logs)
     action_codes = AdminAuditLog.objects.order_by("action").values_list("action", flat=True).distinct()
     audit_actions = [{"code": action, "label": AUDIT_ACTION_LABELS.get(action, action.replace("_", " ").title())} for action in action_codes]

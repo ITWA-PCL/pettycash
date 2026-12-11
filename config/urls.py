@@ -26,9 +26,18 @@ from apps.claims.views import claim_signature_image
 from apps.core.views import system_web_health
 from apps.core.blueprint import system_blueprint_api, system_blueprint_export_api, system_blueprint_view
 from apps.core.telegram_connection import check_connection, dismiss_reminder, open_bot
+from apps.claims.line_webhook import webhook as line_webhook, test_message as line_test_message
+from apps.core.line_contacts import contacts_list as line_contacts_list
+from apps.core.email_views import email_settings, email_preview, email_test
 
 
 urlpatterns = [
+    path('settings/system/email/', email_settings, name='email_settings'),
+    path('settings/system/email/preview/', email_preview, name='email_preview'),
+    path('settings/system/email/test/', email_test, name='email_test'),
+    path('line/webhook/', line_webhook, name='line_webhook'),
+    path('users/line/test/', line_test_message, name='line_test_message'),
+    path('users/line/contacts/', line_contacts_list, name='line_contacts_list'),
     path('profile/telegram/check/', check_connection, name='telegram_check_connection'),
     path('profile/telegram/open/', open_bot, name='telegram_open_bot'),
     path('profile/telegram/reminder/dismiss/', dismiss_reminder, name='telegram_dismiss_reminder'),
