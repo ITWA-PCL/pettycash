@@ -5,14 +5,14 @@
 | Endpoint / Symbol | Module | Purpose & Business Rule |
 | :--- | :--- | :--- |
 | `GET/POST /login/` (`login_view`) | `apps/accounts/views.py` | AD / Local login, Bot Defense (3 layers), Break-Glass banner & `idle_timeout` notice, sets `sso_force_reauth_reason` on `?reason=idle_timeout`, renders `#sso-login-button` (below form on mobile `<= 720px`), `Cache-Control: no-store`, logs `BG-02` on Break-Glass AD login |
-| `POST/GET /logout/` (`logout_view`) | `apps/accounts/views.py` | Manual logout (SSO -> CIAM Portal, Local -> `/login/`); on `reason=idle_timeout`, logs `TO-01`, sets re-auth flag, and routes SSO through CIAM Coordinated Logout (JSON `logout_redirect_url` for AJAX) |
+| `POST/GET /logout/` (`logout_view`) | `apps/accounts/views.py` | Entry-Origin-Aware Manual logout (Local -> `/login/`, Direct SSO -> CIAM `full_logout=1` back to `/login/`, Portal SSO -> CIAM `return_to_portal=1`); on `reason=idle_timeout`, logs `TO-01`, sets re-auth flag, and routes SSO through CIAM Coordinated Logout (JSON `logout_redirect_url` for AJAX) |
 | `GET /api/v1/auth/login-challenge` (`login_challenge_view`) | `apps/accounts/views.py` | Issues HMAC-SHA256 server-signed challenge (`Cache-Control: no-store`) |
 | `POST /api/auth/session/keepalive/` (`session_keepalive_view`) | `apps/accounts/views.py` | Extends `last_activity_at` from warning modal; returns `401` + `X-Session-Expired` if expired |
 | `GET /auth/start/`, `/auth/sso/login/` | `apps/accounts/views.py` | RFC 9700 Seamless SSO Initiation Bounce & PKCE S256 redirect; forwards `prompt=login&reason=idle_timeout` when flagged |
 | `GET/POST /auth/sso/callback/`, `/auth/callback/` | `apps/accounts/views.py`, `ciam_sso.py` | Validates state, PKCE verifier, RS256 JWKS, binds `ciam_sub`, checks `is_active`, preserves return target, clears `sso_force_reauth_reason` |
-| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.18.0`) |
+| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.19.0`) |
 | `POST /api/auth/sso/authorize-url/` | `apps/accounts/views.py` | Generates PKCE authorize URL (POST-only, validates `redirect_uri` host, scoped rate-limit, `no-store`); returns `503` if SSO disabled or Break-Glass active |
-| `build_ciam_idle_logout_url`, `build_sso_authorize_url` | `apps/accounts/ciam_sso.py` | Builds Coordinated CIAM `/api/v1/oauth/logout?full_logout=1&reason=idle_timeout` URL and PKCE `/oauth/authorize` URL with `prompt=login` |
+| `build_ciam_idle_logout_url`, `build_ciam_manual_logout_url`, `build_sso_authorize_url` | `apps/accounts/ciam_sso.py` | Builds Coordinated/Entry-Origin-Aware CIAM `/api/v1/oauth/logout` URLs (`full_logout=1` / `return_to_portal=1`) and PKCE `/oauth/authorize` URL with `prompt=login` |
 | `POST /api/auth/sso/break-glass-toggle/` | `apps/accounts/views.py` | Admin-only toggle for Break-Glass mode, writes `TransactionLog` & Telegram alert |
 | `GET/POST /api/v1/directory/accounts` (+ `/api/directory/accounts`) | `apps/accounts/views.py` | M2M Directory Inventory (optional `limit`/`offset`) & Real DB Provisioning (`X-Management-API-Key`, optional `X-Request-Timestamp` `<= 300s`, Origin IP Whitelist, `no-store`) |
 | `PATCH /api/v1/directory/accounts/<username>/status` | `apps/accounts/views.py` | M2M 1-Click Offboarding / Reactivation with protected admin guard, session revocation & `no-store` |

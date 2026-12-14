@@ -5,6 +5,28 @@
 - **ทุกครั้งก่อนเริ่มงาน (Mandatory Pre-Work SOP):** ต้อง (1) อ่าน `HANDOFF.md`, (2) ดึงและซิงก์โค้ดล่าสุดจาก `origin/main` เข้า branch `Sec1` (`git fetch origin` และ `git merge --ff-only origin/main` / `git pull origin main` พร้อมรัน `manage.py migrate` หากมี migration ใหม่), และ (3) **แจ้งยืนยันสถานะให้ผู้ใช้ทราบทุกครั้งว่าได้อ่าน `HANDOFF.md` และ Pull จาก `main` เรียบร้อยแล้วก่อนเริ่มลงมือพัฒนา**
 - **ข้อกำหนดการ Push:** ทำงานและ push เฉพาะ branch `Sec1` (`git push -u origin Sec1`) เท่านั้น ห้าม push เข้า `main` หรือ branch อื่นโดยตรง และตรวจ `git status` เสมอว่าไม่มี `.env`, รหัสผ่าน, ไฟล์ฐานข้อมูล หรือข้อมูลจริงปนเปื้อน
 
+## 15 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.19.0 (Entry-Origin-Aware Manual Logout) และซิงก์ PR #18 (Sec1)
+
+- **1. ซิงก์ `origin/main` (PR #18) เข้า `Sec1` โดยรักษางาน `v2.19.0` ที่ทำค้างไว้:**
+  - อ่าน `HANDOFF.md`, stash งาน `v2.19.0` ที่ยังไม่ commit ไว้ชั่วคราว (`git stash push`), รัน `git fetch origin` และ `git merge --ff-only origin/main` เข้า branch `Sec1` (ซิงก์จาก `6b6566d` ไปยัง `81d4570` / PR #18 จาก `origin/main` เรียบร้อย), ตรวจ `.\.venv\Scripts\python.exe manage.py migrate --check` (ผ่าน ไม่มี migration ค้าง), แล้ว `git stash apply` กลับคืนโดยไม่ทับงานจาก PR #18 (`requirements.txt` คง `Django==5.2.20`, `accounts.0019_create_auditor_role`, `url_safety.py`, `security_middleware.py`, `rate_limit.py` ครบถ้วน)
+- **2. สรุปการเปลี่ยนแปลง Central IAM Standard v2.19.0 (Entry-Origin-Aware Manual Logout):**
+  - เพิ่ม `build_ciam_manual_logout_url()` ใน `apps/accounts/ciam_sso.py` และติดตามต้นทางการเข้าสู่ระบบผ่าน `sso_launch_origin` (`"direct"` vs `"portal"`) ใน `build_sso_authorize_url()`, `exchange_code_and_login()`, `login_view()`, `sso_login_redirect()` และ `sso_start_view()` (รองรับ `?launch=portal` และ state `ciam_launch_*`)
+  - ปรับ `logout_view()` ใน `apps/accounts/views.py`:
+    - **Local session** (หรือเมื่อปิด SSO / Break-Glass active): กดออกจากระบบกลับ `/login/` โดยตรง
+    - **Direct SSO session**: ส่งผ่าน `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&post_logout_redirect_uri=...` เพื่อเพิกถอนทั้ง Spoke และ CIAM แล้วกลับมาที่ `/login/`
+    - **Portal-launched SSO session**: ส่งผ่าน `{ciam_base_url}/api/v1/oauth/logout?return_to_portal=1&post_logout_redirect_uri=...`
+    - คงพฤติกรรม **Idle Timeout Logout** เดิม (`full_logout=1&reason=idle_timeout`, บันทึก `TO-01`, บังคับ `prompt=login`)
+  - อัปเกรด `CIAM_FRAMEWORK_VERSION = "2.19.0"` ใน `apps/core/ciam_agent.py` และอัปเดตเอกสารสถาปัตยกรรม `docs/blueprint/01-architecture.md`, `03-functions-catalog.md`, `04-data-and-api.md`, `05-decisions-and-gotchas.md` (เพิ่ม `ADR-08: Entry-Origin-Aware Logout`) รวมถึงอัปเดตชุดทดสอบใน `apps/accounts/tests_security_ciam.py`, `apps/accounts/tests_owasp_v218.py` และ `apps/core/tests_blueprint.py`
+- **3. ผลการทดสอบและตรวจสอบหลังรวมงาน (Windows / SQLite, `.venv\Scripts\python.exe`, Django `5.2.20`):**
+  - `.\.venv\Scripts\python.exe manage.py migrate --check`: ผ่าน (ไม่มี migration ค้าง)
+  - `.\.venv\Scripts\python.exe manage.py check`: ผ่าน (`System check identified no issues (0 silenced).`)
+  - `.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
+  - `.\.venv\Scripts\python.exe manage.py test apps.accounts.tests_security_ciam.IdleSessionTimeoutTests apps.accounts.tests_security_ciam.IdleTimeoutV217CoordinatedSsoTests -v 2`: ผ่านครบ **8/8 tests** (`9.926s`) — ครอบคลุม Idle Timeout Middleware, Keepalive, Local/Break-Glass Fallback, Idle Logout (`TO-01` + `full_logout=1`), Manual Logout ทั้ง Local (`/login/`), Direct SSO (`full_logout=1`), Portal SSO (`return_to_portal=1`), `prompt=login`, และ Dialog Attributes
+  - `.\.venv\Scripts\python.exe manage.py test apps.accounts.tests_security_ciam.CentralIAMIntegrationTests apps.accounts.tests_security_ciam.ModeCDirectoryAgentTests apps.accounts.tests_owasp_v218 apps.core.tests_blueprint -v 2`: ผ่านครบ **32/32 tests** (`97.342s`)
+  - `git diff --check`: ผ่าน (ไม่มี conflict marker หรือ trailing whitespace)
+- **4. สถานะ Git & PR:**
+  - Commit และ push ขึ้น branch `origin/Sec1` และเปิด Pull Request เข้า `main` ให้ผู้ใช้ตรวจสอบ (ยังไม่ Merge และยังไม่ Deploy)
+
 ## 14 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.18.0 (OWASP API Security Top 10 - 2023) ครบทั้ง 4 เฟส (Sec1)
 
 - **1. ซิงก์ `origin/main` เข้า `Sec1` ก่อนเริ่มพัฒนา:**
@@ -28,7 +50,7 @@
 - **6. แพตช์ความปลอดภัย CI Gatekeeper (Trivy & Gitleaks บน PR #18):**
   - อัปเกรด `Django==5.2.17` เป็น `Django==5.2.20` ใน `requirements.txt` (และอัปเดตเอกสาร `docs/blueprint/01-architecture.md`) เพื่อปิดช่องโหว่ CVE-2026-132092 (Critical) และ CVE-2026-124827 (High) ในสาย 5.2
   - แก้ค่าคงที่ทดสอบใน `apps/accounts/tests_owasp_v218.py` ให้สุ่มด้วย `secrets.token_hex(...)` ขณะรันและใช้ค่าเดียวกันใน config/request ที่ทดสอบ (ไม่เพิ่ม allowlist) พร้อม amend commit บน `Sec1` (`--force-with-lease`) ให้ประวัติ PR #18 สะอาดต่อการสแกน Gitleaks
-- **ผลการทดสอบและตรวจสอบหลังแก้ไขทั้งหมด (Windows / SQLite, `.venv\Scripts\python.exe`, Django `5.2.20`, commit และ push ขึ้น `origin/Sec1` แล้ว):**
+- **ผลการทดสอบและตรวจสอบหลังแก้ไขทั้งหมด (Windows / SQLite, `.venv\Scripts\python.exe`, Django `5.2.20`, commit `6b6566d` และ push ขึ้น `origin/Sec1` สำหรับ PR #18 แล้ว):**
   - `.\.venv\Scripts\python.exe manage.py migrate`: apply `accounts.0019_create_auditor_role` สำเร็จ (`OK`)
   - `.\.venv\Scripts\python.exe manage.py check`: ผ่าน (`0 issues`)
   - `.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
@@ -36,6 +58,10 @@
   - `.\.venv\Scripts\python.exe manage.py test apps.accounts apps.core -v 2`: ผ่านครบ **263/263 tests** (`453.399s`)
   - `.\.venv\Scripts\python.exe manage.py test apps.claims -v 2` (รันก่อนปรับ Django 5.2.20 / สุ่มค่า test fixture): ผ่าน **282/287 tests** (`532.790s`) โดย 5 errors เป็นข้อจำกัดเดิมของ Windows/SQLite เท่านั้น (`PermissionError: [WinError 32]` Temp PDF cleanup 2 เคส และ `sqlite3.OperationalError: database table is locked` ใน ThreadPoolExecutor concurrency tests 3 เคส — ไม่มี regression ในโค้ดธุรกิจ)
   - `git diff --check`: ผ่าน (ไม่มี conflict marker หรือ trailing whitespace)
+- **ก้าวต่อไป (Next Steps):**
+  1. ตรวจสอบผล GitHub Actions (`Leaked Secret Scan` / Gitleaks, `Dependency Vulnerability Scan` / Trivy, และ `Django Tests & Container Build` บน PostgreSQL 17) บน PR #18 หลัง commit `6b6566d` ให้ผ่านครบทั้ง 3 ด่านก่อน Merge
+  2. หลัง Merge เข้า `main` และ Deploy บน VPS ให้รัน `manage.py migrate` เพื่อ apply `accounts.0019_create_auditor_role` (สร้างกลุ่ม Role `ผู้ตรวจสอบ` / `AUDITOR`)
+  3. ตรวจสอบหลัง Deploy: หน้า Central IAM Console แสดงเวอร์ชัน `v2.18.0`, ทดสอบสิทธิ์ Read-Only ของ Role `ผู้ตรวจสอบ`, ทดสอบหน้าพรีวิวไฟล์แนบ/สลิป/อีเมล (`SAMEORIGIN`), และพิจารณาตั้ง `DJANGO_TRUSTED_PROXIES` ใน `production.env` บน VPS หากต้องการให้ `extract_client_ip()` สกัด IP ผู้ใช้งานจริงหลัง Traefik/NGINX
 
 ## 11 ธันวาคม 2026 — ผู้ใช้อนุมัติ push ชุด LINE/SMTP/หน้าจอ
 

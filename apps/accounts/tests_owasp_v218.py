@@ -450,11 +450,11 @@ class OwaspApiSecurityV218Tests(TestCase):
 
     # --- API9 & API10: Handshake, Inventory & allow_redirects=False ---
     def test_api9_and_api10_handshake_inventory_and_no_redirects(self):
-        self.assertEqual(self.client.get(reverse("sso_config")).json()["framework_version"], "2.18.0")
+        self.assertEqual(self.client.get(reverse("sso_config")).json()["framework_version"], "2.19.0")
         doc_path = Path(settings.BASE_DIR) / "docs" / "blueprint" / "04-data-and-api.md"
         doc_text = doc_path.read_text(encoding="utf-8")
         self.assertIn("ACTIVE", doc_text)
-        self.assertIn("2.18.0", doc_text)
+        self.assertIn("2.19.0", doc_text)
         self.assertIn(AUDITOR, doc_text)
 
         self.client.force_login(self.admin)

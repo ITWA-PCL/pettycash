@@ -181,7 +181,7 @@ class CentralIAMIntegrationTests(TestCase):
         data = res.json()
         self.assertIn("sso_enabled", data)
         self.assertIn("break_glass_active", data)
-        self.assertEqual(data["framework_version"], "2.18.0")
+        self.assertEqual(data["framework_version"], "2.19.0")
 
     def test_sso_authorize_url_generation(self):
         from apps.core.system_settings import get_system_settings
@@ -484,10 +484,10 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_FORWARDED_FOR="10.0.0.2, 172.18.0.5",
         )
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.18.0")
+        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.19.0")
         data = res.json()
         self.assertEqual(data["status"], "success")
-        self.assertEqual(data["framework_version"], "2.18.0")
+        self.assertEqual(data["framework_version"], "2.19.0")
         self.assertEqual(data["application_name"], "Petty Cash")
         self.assertGreaterEqual(data["count"], 1)
         self.assertEqual(data["total_accounts"], data["count"])
@@ -532,7 +532,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(ad_res.status_code, 201)
-        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.18.0")
+        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.19.0")
         ad_data = ad_res.json()
         self.assertTrue(ad_data["success"])
         self.assertEqual(ad_data["username"], "somchai.p")
@@ -630,7 +630,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(patch_res.status_code, 200)
-        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.18.0")
+        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.19.0")
         self.assertFalse(patch_res.json()["is_active"])
 
         target.refresh_from_db()
@@ -763,7 +763,7 @@ class ModeCDirectoryAgentTests(TestCase):
         self.assertTrue(all(r["status"] == "COMPLETED" for r in results))
 
         sent_payload = mock_post.call_args.kwargs["json"]
-        self.assertEqual(sent_payload["framework_version"], "2.18.0")
+        self.assertEqual(sent_payload["framework_version"], "2.19.0")
         self.assertEqual(sent_payload["sync_type"], "FULL_SYNC")
 
         ad_user = User.objects.get(username="agent.ad.user")
@@ -1825,11 +1825,12 @@ class IdleTimeoutV217CoordinatedSsoTests(TestCase):
             signature="signatures/local_v217.png",
         )
 
-    def _start_session(self, user, provider="ciam_sso"):
+    def _start_session(self, user, provider="ciam_sso", launch_origin="direct"):
         self.client.force_login(user)
         self.client.get(reverse("dashboard"))
         session = self.client.session
         session["auth_provider"] = provider
+        session["sso_launch_origin"] = launch_origin
         session["ciam_portal_url"] = "https://ciam.windowasia.com/portal"
         session["last_activity_at"] = int(time.time())
         session.save()
@@ -1912,11 +1913,32 @@ class IdleTimeoutV217CoordinatedSsoTests(TestCase):
         self.assertIsNotNone(to_log)
         self.assertEqual(to_log.ip_address, "49.231.185.245")
 
-        # 2. Manual logout for SSO session still redirects seamlessly to CIAM Portal
-        self._start_session(self.sso_user, provider="ciam_sso")
-        manual_res = self.client.post(reverse("logout"))
-        self.assertEqual(manual_res.status_code, 302)
-        self.assertEqual(manual_res.url, "https://ciam.windowasia.com/portal")
+        # 2. Manual logout for Local session redirects directly to Spoke /login/
+        self._start_session(self.local_user, provider="local", launch_origin="direct")
+        local_manual_res = self.client.post(reverse("logout"))
+        self.assertEqual(local_manual_res.status_code, 302)
+        self.assertEqual(local_manual_res.url, reverse("login"))
+
+        # 3. Manual logout for Direct SSO session revokes CIAM via full_logout=1 and returns to Spoke /login/
+        self._start_session(self.sso_user, provider="ciam_sso", launch_origin="direct")
+        direct_manual_res = self.client.post(reverse("logout"))
+        self.assertEqual(direct_manual_res.status_code, 302)
+        direct_parsed = urlsplit(direct_manual_res.url)
+        self.assertEqual(f"{direct_parsed.scheme}://{direct_parsed.netloc}{direct_parsed.path}", "https://ciam.windowasia.com/api/v1/oauth/logout")
+        direct_qs = parse_qs(direct_parsed.query)
+        self.assertEqual(direct_qs.get("full_logout"), ["1"])
+        self.assertNotIn("return_to_portal", direct_qs)
+        self.assertTrue(direct_qs.get("post_logout_redirect_uri", [""])[0].endswith(reverse("login")))
+
+        # 4. Manual logout for Portal-launched SSO session routes via return_to_portal=1
+        self._start_session(self.sso_user, provider="ciam_sso", launch_origin="portal")
+        portal_manual_res = self.client.post(reverse("logout"))
+        self.assertEqual(portal_manual_res.status_code, 302)
+        portal_parsed = urlsplit(portal_manual_res.url)
+        self.assertEqual(f"{portal_parsed.scheme}://{portal_parsed.netloc}{portal_parsed.path}", "https://ciam.windowasia.com/api/v1/oauth/logout")
+        portal_qs = parse_qs(portal_parsed.query)
+        self.assertEqual(portal_qs.get("return_to_portal"), ["1"])
+        self.assertNotIn("full_logout", portal_qs)
 
     def test_prompt_login_enforced_after_idle_timeout_and_cleared_after_login(self):
         import re
