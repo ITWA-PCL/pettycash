@@ -14,6 +14,7 @@
   - *`SAMEORIGIN` Preview Exception:* Default `X_FRAME_OPTIONS = "DENY"` is preserved globally while attachment, slip, reference, and email preview views keep `@xframe_options_sameorigin` / `SAMEORIGIN` so in-app modals remain functional.
   - *Read-Only `AUDITOR` (`ผู้ตรวจสอบ`) Separation:* `can_view_audit_and_blueprint(user)` grants read-only GET access to System Blueprint, Overview, Web Health, and Operations/Audit Logs without passing `can_manage_users(user)` or any write/POST endpoint.
   - *Scoped Rate Limits & Pagination Cap:* `apps/accounts/rate_limit.py` protects SSO, outbound test messages, exports, and `/admin/login/` (`AdminLoginRateLimitMiddleware`) without altering `verify_bot_defense`'s 3-tuple return signature. `apps/core/pagination.py` caps web table pages at `100` rows (mapping legacy `page_size=all` to `100`), while M2M directory API preserves full default output for CIAM 04:00 AM reconciliation with optional `?limit=`/`?offset=`.
+- **ADR-08: Entry-Origin-Aware Logout (`v2.19.0`):** `login_view` and `sso_login_redirect` record `sso_launch_origin = "direct"`, while `sso_start_view` records `"portal"` only when `?launch=portal` is present. Manual `logout_view` routes Local sessions strictly to `/login/`, Direct SSO sessions to `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&post_logout_redirect_uri=...` (returning to `/login/`), and Portal SSO sessions to `?return_to_portal=1&post_logout_redirect_uri=...`.
 
 ## 2. Critical Implementation Gotchas
 

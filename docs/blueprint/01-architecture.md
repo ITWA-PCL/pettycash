@@ -1,7 +1,7 @@
 # 01 — System Architecture (Petty Cash)
 
 > **Application:** Window Asia Petty Cash Management (`pettycash`)
-> **Central IAM Standard:** v2.18.0 (OWASP API Security Top 10 - 2023 Compliance & ThaiCERT Baseline + Zero-Trust Cross-App Idle Timeout Enforcement — Mode A Cloud Two-Way + Mode C Outbound Sync Ready)
+> **Central IAM Standard:** v2.19.0 (Entry-Origin-Aware Logout + OWASP API Security Top 10 - 2023 Compliance & ThaiCERT Baseline + Zero-Trust Cross-App Idle Timeout Enforcement — Mode A Cloud Two-Way + Mode C Outbound Sync Ready)
 > **Zero-Secrets Rule:** เอกสารนี้ระบุเฉพาะชื่อตัวแปร Environment และคีย์ในตาราง `SystemSettings` เท่านั้น ห้ามใส่รหัสผ่านหรือ Secret จริง
 
 ## 1. Technology Stack & Runtime Components

@@ -30,6 +30,7 @@ from .rate_limit import rate_limit
 from .ciam_sso import (
     SSO_FORCE_REAUTH_SESSION_KEY,
     build_ciam_idle_logout_url,
+    build_ciam_manual_logout_url,
     build_sso_authorize_url,
     exchange_code_and_login,
 )
@@ -201,6 +202,7 @@ def login_view(request):
             request.session["session_started_at"] = now_ts
             request.session["last_activity_at"] = now_ts
             request.session["auth_provider"] = "local"
+            request.session["sso_launch_origin"] = "direct"
             log_event(user, "LOGIN_AD" if login_mode == "ad" else "LOGIN_LOCAL", user.username)
             if login_mode == "ad" and config.ciam_break_glass_active:
                 gateway_url = config.ad_gateway_url or ""
@@ -381,6 +383,7 @@ def sso_login_redirect(request):
         redirect_uri,
         force_reauth=force_reauth,
         reason=clean_reason,
+        launch_origin="direct",
     )
     return redirect(auth_url)
 
@@ -390,11 +393,13 @@ def sso_start_view(request):
     """RFC 9700 Seamless SSO Initiation Bounce Endpoint (Section B.3)."""
     redirect_uri = request.build_absolute_uri(reverse("sso_callback"))
     force_reauth, clean_reason = _extract_reauth_flags(request)
+    launch_origin = "portal" if request.GET.get("launch") == "portal" else "direct"
     auth_url, _, _ = build_sso_authorize_url(
         request,
         redirect_uri,
         force_reauth=force_reauth,
         reason=clean_reason,
+        launch_origin=launch_origin,
     )
     return redirect(auth_url)
 
@@ -521,13 +526,17 @@ def session_keepalive_view(request):
 
 def logout_view(request):
     """
-    Seamless & Coordinated Logout (Section 5.3 & v2.17.0 Section 14.3/14.7):
+    Entry-Origin-Aware & Coordinated Logout (Section 5.3, v2.17.0 & v2.19.0):
     - Idle timeout logout: revokes Spoke session, sets re-auth flag, logs TO-01 if needed,
-      and routes SSO users through CIAM Coordinated Logout (or returns JSON logout_redirect_url).
-    - Manual logout: SSO users return to CIAM Portal, local users return to /login/.
+      and routes SSO users through CIAM Coordinated Logout (or returns JSON logout_redirect_url);
+      local users return directly to /login/?reason=idle_timeout.
+    - Manual logout:
+      * Local -> /login/
+      * Direct SSO -> CIAM /api/v1/oauth/logout?full_logout=1&post_logout_redirect_uri=<spoke_/login/>
+      * Portal SSO (?launch=portal) -> CIAM /api/v1/oauth/logout?return_to_portal=1&post_logout_redirect_uri=<spoke_/login/>
     """
     is_sso = request.session.get("auth_provider") == "ciam_sso"
-    portal_url = request.session.get("ciam_portal_url") or "https://ciam.windowasia.com/portal"
+    launch_origin = request.session.get("sso_launch_origin") or "direct"
     was_authenticated = request.user.is_authenticated
     username = request.user.username if was_authenticated else ""
     reason = (request.POST.get("reason") or request.GET.get("reason") or "").strip()
@@ -573,7 +582,13 @@ def logout_view(request):
         return redirect(logout_redirect_url)
 
     if is_sso:
-        return redirect(portal_url)
+        manual_url = build_ciam_manual_logout_url(
+            request,
+            launch_origin=launch_origin,
+            is_sso_session=True,
+            config=get_system_settings(),
+        )
+        return redirect(manual_url)
     return redirect("login")
 
 

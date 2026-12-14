@@ -76,12 +76,45 @@ def build_ciam_idle_logout_url(
     return spoke_login_rel
 
 
+def build_ciam_manual_logout_url(
+    request: HttpRequest,
+    *,
+    launch_origin: str = "direct",
+    is_sso_session: bool = False,
+    config=None,
+) -> str:
+    """
+    Build the Entry-Origin-Aware Manual Logout URL (Central IAM v2.19.0 Section 5.3).
+    - Local sessions always return directly to Spoke /login/.
+    - Direct SSO sessions revoke both Spoke and CIAM sessions via full_logout=1 and return to Spoke /login/.
+    - Portal-launched SSO sessions pass return_to_portal=1 so CIAM returns to /portal ONLY if CIAM session is active,
+      falling back to Spoke /login/ otherwise.
+    """
+    spoke_login_rel = reverse("login")
+    if not is_sso_session:
+        return spoke_login_rel
+
+    cfg = config or get_system_settings()
+    ciam_base = (getattr(cfg, "ciam_base_url", "") or "").strip().rstrip("/")
+    if (
+        bool(getattr(cfg, "ciam_sso_enabled", False))
+        and not bool(getattr(cfg, "ciam_break_glass_active", False))
+        and ciam_base.startswith(("http://", "https://"))
+    ):
+        spoke_login_abs = request.build_absolute_uri(spoke_login_rel)
+        if launch_origin == "portal":
+            return f"{ciam_base}/api/v1/oauth/logout?{urlencode({'return_to_portal': '1', 'post_logout_redirect_uri': spoke_login_abs})}"
+        return f"{ciam_base}/api/v1/oauth/logout?{urlencode({'full_logout': '1', 'post_logout_redirect_uri': spoke_login_abs})}"
+    return spoke_login_rel
+
+
 def build_sso_authorize_url(
     request: HttpRequest,
     redirect_uri: str,
     *,
     force_reauth: bool = False,
     reason: str = "",
+    launch_origin: str = "direct",
 ) -> Tuple[str, str, str]:
     """
     Creates PKCE S256 verifier, challenge, state and returns (auth_url, verifier, state).
@@ -94,9 +127,10 @@ def build_sso_authorize_url(
     verifier, challenge = generate_pkce_challenge()
     state = secrets.token_hex(16)
 
-    # Save verifier and state in session for PKCE validation
+    # Save verifier, state, and entry origin in session for PKCE validation
     request.session["sso_code_verifier"] = verifier
     request.session["sso_state"] = state
+    request.session["sso_pending_launch_origin"] = "portal" if launch_origin == "portal" else "direct"
     remember_sso_target(request, state)
 
     params = {
@@ -377,10 +411,21 @@ def exchange_code_and_login(
     # 5. Log in user and record success
     login(request, user)
     request.session.pop(SSO_FORCE_REAUTH_SESSION_KEY, None)
+    pending_origin = request.session.pop("sso_pending_launch_origin", None)
+    effective_origin = (
+        "portal"
+        if (
+            pending_origin == "portal"
+            or (state and str(state).startswith("ciam_launch_"))
+            or request.GET.get("launch") == "portal"
+        )
+        else "direct"
+    )
     now_ts = int(time.time())
     request.session["session_started_at"] = now_ts
     request.session["last_activity_at"] = now_ts
     request.session["auth_provider"] = "ciam_sso"
+    request.session["sso_launch_origin"] = effective_origin
     request.session["ciam_portal_url"] = f"{base_url}/portal"
 
     from apps.accounts.bot_defense import extract_client_ip
