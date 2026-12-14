@@ -10,13 +10,19 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from urllib.parse import urlparse
+import logging
 import socket
 import time
 from uuid import uuid4
 from datetime import date, timedelta
 from decimal import Decimal
 
-from apps.accounts.views import can_manage_users
+from apps.accounts.return_target import safe_target
+from apps.accounts.rate_limit import rate_limit
+from apps.accounts.views import can_manage_users, can_view_audit_and_blueprint
+from .url_safety import validate_outbound_url
+
+logger = logging.getLogger(__name__)
 from apps.claims.models import (
     ClaimApproval, ClaimRequest, REQUESTER_STATUS_GROUPS, pending_cfo_acknowledgement_ids, pending_cfo_approval_q,
 )
@@ -279,6 +285,7 @@ def dashboard(request):
     recent_claims = claims.select_related("requester").order_by("-updated_at")[:5]
     return render(request, "core/dashboard.html", {
         "can_manage_users": is_system_admin,
+        "can_view_audit": can_view_audit_and_blueprint(request.user),
         "is_system_admin": is_system_admin,
         "my_claim_count": claims.count(),
         "own_claim_count": own_claims.count(),
@@ -305,7 +312,8 @@ def dashboard_claim_tracker(request):
 def mark_notifications_read(request):
     if request.method == "POST":
         request.user.notifications.filter(is_read=False).update(is_read=True)
-    return redirect(request.POST.get("next") or "dashboard")
+    target = safe_target(request, request.POST.get("next") or "")
+    return redirect(target or "dashboard")
 
 
 @login_required
@@ -315,7 +323,8 @@ def notification_open(request, notification_id):
     if not notification.is_read:
         notification.is_read = True
         notification.save(update_fields=["is_read"])
-    return redirect(notification.link or "dashboard")
+    target = safe_target(request, notification.link or "")
+    return redirect(target or "dashboard")
 
 
 @login_required
@@ -341,9 +350,11 @@ def notification_feed(request):
 def system_settings(request):
     if not can_manage_users(request.user):
         return redirect("dashboard")
-    form = SystemSettingsForm(request.POST or None, instance=get_system_settings())
+    config_instance = get_system_settings()
+    prev_break_glass = bool(config_instance.ciam_break_glass_active)
+    form = SystemSettingsForm(request.POST or None, instance=config_instance)
     if request.method == "POST" and form.is_valid():
-        form.save()
+        saved_config = form.save()
         AdminAuditLog.objects.create(actor=request.user, action="UPDATE_SYSTEM_SETTINGS", target="System settings")
         changed_ciam = [field for field in form.changed_data if field.startswith("ciam_")]
         if changed_ciam:
@@ -357,6 +368,35 @@ def system_settings(request):
                 triggered_by=f"user:{request.user.username}",
                 request=request,
             )
+        new_break_glass = bool(saved_config.ciam_break_glass_active)
+        if new_break_glass != prev_break_glass:
+            from .audit import record_transaction_log
+            from .telegram import telegram_is_configured
+            status_str = "ENABLED" if new_break_glass else "DISABLED"
+            record_transaction_log(
+                category="security_break_glass",
+                action="toggle_break_glass",
+                status="warning" if new_break_glass else "success",
+                message=f"สลับสถานะระบบ Break-Glass: {status_str}",
+                details={
+                    "break_glass_active": new_break_glass,
+                    "prev_state": prev_break_glass,
+                    "reason": "System Settings Web Toggle",
+                    "admin": request.user.username,
+                    "source": "web_settings",
+                },
+                triggered_by=f"user:{request.user.username}",
+                request=request,
+            )
+            if saved_config.telegram_enabled and saved_config.telegram_group_chat_id and telegram_is_configured():
+                send_telegram_message(
+                    saved_config.telegram_group_chat_id,
+                    build_telegram_text(
+                        f"Break-Glass Mode {status_str}",
+                        f"ผู้ดำเนินการ: {request.user.username}\nช่องทาง: หน้าตั้งค่าระบบ",
+                        icon="🚨",
+                    ),
+                )
         messages.success(request, "บันทึกการตั้งค่าระบบเรียบร้อยแล้ว")
         return redirect("system_settings")
     from apps.accounts.ad_auth import ad_gateway_is_configured
@@ -395,7 +435,7 @@ def configure_telegram_webhook(request):
 @login_required
 @never_cache
 def system_web_health(request):
-    if not can_manage_users(request.user):
+    if not can_view_audit_and_blueprint(request.user):
         return HttpResponseForbidden('สำหรับผู้ดูแลระบบเท่านั้น')
     if request.method != 'GET':
         return JsonResponse({'detail': 'Method not allowed'}, status=405)
@@ -409,9 +449,11 @@ def system_web_health(request):
 
 @login_required
 def system_overview(request):
-    """Read-only operational monitor for Super Admins."""
-    if not can_manage_users(request.user):
+    """Read-only operational monitor for Super Admins and Auditors."""
+    if not can_view_audit_and_blueprint(request.user):
         return redirect("dashboard")
+    if request.method != "GET":
+        return HttpResponseNotAllowed(["GET"])
 
     today = timezone.localdate()
     date_to = _monitor_date(request.GET.get("date_to"), today)
@@ -496,11 +538,14 @@ def system_overview(request):
 
 @login_required
 def admin_operations(request):
-    if not can_manage_users(request.user):
+    if not can_view_audit_and_blueprint(request.user):
         return redirect("dashboard")
+    is_read_only_auditor = not can_manage_users(request.user)
     configuration = get_system_settings()
     test_result = ""
     if request.method == "POST":
+        if is_read_only_auditor:
+            return HttpResponseForbidden("สำหรับผู้ดูแลระบบเท่านั้น")
         action = request.POST.get("action") or "unknown"
         try:
             if action == "unknown":
@@ -535,9 +580,13 @@ def admin_operations(request):
                     raise ValueError("ส่งข้อความทดสอบไปยัง Telegram ไม่สำเร็จ")
                 test_result = "ส่งปุ่มยืนยัน Webhook ไปยัง Telegram ของผู้ดูแลแล้ว"
             AdminAuditLog.objects.create(actor=request.user, action=f"TEST_{action.upper()}", target="System status", detail=test_result)
-        except Exception as exc:
+        except ValueError as exc:
             labels = {"database": "ฐานข้อมูล", "ad": "AD Gateway", "telegram": "Telegram Bot", "telegram_webhook": "Telegram Webhook"}
             test_result = f"ทดสอบ {labels.get(action, 'ระบบ')} ไม่สำเร็จ: {exc}"
+        except Exception as exc:
+            logger.warning("Admin operations test '%s' failed: %s", action, exc)
+            labels = {"database": "ฐานข้อมูล", "ad": "AD Gateway", "telegram": "Telegram Bot", "telegram_webhook": "Telegram Webhook"}
+            test_result = f"ทดสอบ {labels.get(action, 'ระบบ')} ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่าและบริการปลายทาง"
         messages.info(request, test_result)
         return redirect("admin_operations")
     try:
@@ -585,14 +634,21 @@ def admin_operations(request):
     audit_logs, page_obj, page_size, query_params = paginate(request, audit_logs)
     action_codes = AdminAuditLog.objects.order_by("action").values_list("action", flat=True).distinct()
     audit_actions = [{"code": action, "label": AUDIT_ACTION_LABELS.get(action, action.replace("_", " ").title())} for action in action_codes]
-    return render(request, "core/admin_operations.html", {"database_ok": database_ok, "configuration": configuration, "audit_logs": audit_logs, "users": [], "claims": [], "incomplete_users": incomplete_users, "test_result": test_result, "audit_query": audit_query, "audit_action": audit_action, "audit_actor": audit_actor, "audit_date_from": audit_date_from, "audit_date_to": audit_date_to, "audit_actions": audit_actions, "audit_actors": User.objects.filter(adminauditlog__isnull=False).distinct().order_by("username"), "page_obj": page_obj, "page_size": page_size, "query_params": query_params})
+    return render(request, "core/admin_operations.html", {"database_ok": database_ok, "configuration": configuration, "audit_logs": audit_logs, "users": [], "claims": [], "incomplete_users": incomplete_users, "test_result": test_result, "is_read_only_auditor": is_read_only_auditor, "audit_query": audit_query, "audit_action": audit_action, "audit_actor": audit_actor, "audit_date_from": audit_date_from, "audit_date_to": audit_date_to, "audit_actions": audit_actions, "audit_actors": User.objects.filter(adminauditlog__isnull=False).distinct().order_by("username"), "page_obj": page_obj, "page_size": page_size, "query_params": query_params})
 
 
-@login_required
 def ciam_settings_api(request):
     """GET / PUT /api/settings/ciam-sso (Section A.1 & A.2)"""
+    if not request.user.is_authenticated:
+        res = JsonResponse({"status": "error", "detail": "Authentication required"}, status=401)
+        res["Cache-Control"] = "no-store"
+        return res
     if not can_manage_users(request.user):
-        return HttpResponseForbidden("Admin only")
+        res = JsonResponse({"status": "error", "detail": "Admin only"}, status=403)
+        res["Cache-Control"] = "no-store"
+        return res
+    if request.method not in ("GET", "PUT", "POST"):
+        return HttpResponseNotAllowed(["GET", "PUT", "POST"])
 
     config = get_system_settings()
 
@@ -601,7 +657,7 @@ def ciam_settings_api(request):
         masked_secret = f"sec_****_{raw_secret[-4:]}" if len(raw_secret) > 4 else "sec_****_none"
         raw_m2m = config.ciam_m2m_key or ""
         masked_m2m = f"sec_****_{raw_m2m[-4:]}" if len(raw_m2m) > 4 else "sec_****_none"
-        return JsonResponse({
+        response = JsonResponse({
             "status": "success",
             "settings": {
                 "ciam_base_url": config.ciam_base_url,
@@ -618,50 +674,72 @@ def ciam_settings_api(request):
                 "updated_at": config.updated_at.isoformat() if config.updated_at else "",
             }
         })
+        response["Cache-Control"] = "no-store"
+        return response
 
-    elif request.method in ("PUT", "POST"):
+    else:
         import json
         from .audit import record_transaction_log
         try:
             body = json.loads(request.body) if request.body else {}
         except Exception:
             body = request.POST.dict()
+        if not isinstance(body, dict):
+            res = JsonResponse({"status": "error", "detail": "Invalid JSON body"}, status=400)
+            res["Cache-Control"] = "no-store"
+            return res
 
         changed_fields = []
-        if "ciam_base_url" in body:
-            config.ciam_base_url = body["ciam_base_url"].rstrip("/")
-            changed_fields.append("ciam_base_url")
+        try:
+            if "ciam_base_url" in body:
+                raw_ciam = str(body["ciam_base_url"] or "").strip()
+                config.ciam_base_url = validate_outbound_url(raw_ciam, allow_private=True) if raw_ciam else ""
+                changed_fields.append("ciam_base_url")
+            if "ciam_ad_gateway_url" in body:
+                raw_ad = str(body["ciam_ad_gateway_url"] or "").strip()
+                config.ad_gateway_url = validate_outbound_url(raw_ad, allow_private=True) if raw_ad else ""
+                changed_fields.append("ad_gateway_url")
+        except ValueError as exc:
+            res = JsonResponse({"status": "error", "detail": str(exc)}, status=400)
+            res["Cache-Control"] = "no-store"
+            return res
         if "ciam_client_id" in body:
             config.ciam_client_id = body["ciam_client_id"]
             changed_fields.append("ciam_client_id")
         if "ciam_client_secret" in body:
             secret = body["ciam_client_secret"]
-            if secret and not secret.startswith("sec_****"):
+            if secret and not str(secret).startswith("sec_****"):
                 config.ciam_client_secret = secret
                 changed_fields.append("ciam_client_secret")
         if "ciam_m2m_key" in body:
             m2m_key = body["ciam_m2m_key"]
-            if m2m_key and not m2m_key.startswith("sec_****"):
+            if m2m_key and not str(m2m_key).startswith("sec_****"):
                 config.ciam_m2m_key = m2m_key
                 changed_fields.append("ciam_m2m_key")
         if "ciam_sso_enabled" in body:
-            config.ciam_sso_enabled = bool(body["ciam_sso_enabled"])
+            val = body["ciam_sso_enabled"]
+            config.ciam_sso_enabled = val.strip().lower() in ("1", "true", "yes", "on") if isinstance(val, str) else bool(val)
             changed_fields.append("ciam_sso_enabled")
         if "ciam_auto_provision_group" in body:
             config.ciam_auto_provision_group = body["ciam_auto_provision_group"]
             changed_fields.append("ciam_auto_provision_group")
-        if "ciam_session_ttl_minutes" in body:
-            ttl_val = int(body["ciam_session_ttl_minutes"])
-            config.ciam_session_ttl_minutes = max(15, min(1440, ttl_val))
-            changed_fields.append("ciam_session_ttl_minutes")
-        if "ciam_idle_timeout_minutes" in body:
-            idle_val = int(body["ciam_idle_timeout_minutes"])
-            config.ciam_idle_timeout_minutes = max(5, min(1440, idle_val))
-            changed_fields.append("ciam_idle_timeout_minutes")
-        if "ciam_idle_warning_seconds" in body:
-            warn_val = int(body["ciam_idle_warning_seconds"])
-            config.ciam_idle_warning_seconds = max(10, min(300, warn_val))
-            changed_fields.append("ciam_idle_warning_seconds")
+        try:
+            if "ciam_session_ttl_minutes" in body:
+                ttl_val = int(body["ciam_session_ttl_minutes"])
+                config.ciam_session_ttl_minutes = max(15, min(1440, ttl_val))
+                changed_fields.append("ciam_session_ttl_minutes")
+            if "ciam_idle_timeout_minutes" in body:
+                idle_val = int(body["ciam_idle_timeout_minutes"])
+                config.ciam_idle_timeout_minutes = max(5, min(1440, idle_val))
+                changed_fields.append("ciam_idle_timeout_minutes")
+            if "ciam_idle_warning_seconds" in body:
+                warn_val = int(body["ciam_idle_warning_seconds"])
+                config.ciam_idle_warning_seconds = max(10, min(300, warn_val))
+                changed_fields.append("ciam_idle_warning_seconds")
+        except (ValueError, TypeError):
+            res = JsonResponse({"status": "error", "detail": "Invalid numeric setting"}, status=400)
+            res["Cache-Control"] = "no-store"
+            return res
 
         config.save()
         record_transaction_log(
@@ -673,33 +751,59 @@ def ciam_settings_api(request):
             triggered_by=f"user:{request.user.username}",
             request=request,
         )
-        return JsonResponse({"status": "success", "message": "บันทึกการตั้งค่า Central IAM เรียบร้อยแล้ว"})
+        res = JsonResponse({"status": "success", "message": "บันทึกการตั้งค่า Central IAM เรียบร้อยแล้ว"})
+        res["Cache-Control"] = "no-store"
+        return res
 
 
-@login_required
+@rate_limit("ciam_test_connection", limit=15, window=60, methods=("POST",), per_user=True)
 def ciam_test_connection(request):
     """POST /api/settings/ciam-sso/test-connection (Section A.3)"""
+    if not request.user.is_authenticated:
+        res = JsonResponse({"status": "error", "detail": "Authentication required"}, status=401)
+        res["Cache-Control"] = "no-store"
+        return res
     if not can_manage_users(request.user):
-        return HttpResponseForbidden("Admin only")
+        res = JsonResponse({"status": "error", "detail": "Admin only"}, status=403)
+        res["Cache-Control"] = "no-store"
+        return res
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
 
     config = get_system_settings()
-    base_url = (config.ciam_base_url or "https://ciam.windowasia.com").rstrip("/")
+    raw_base_url = (config.ciam_base_url or "https://ciam.windowasia.com").rstrip("/")
+    try:
+        base_url = validate_outbound_url(raw_base_url, allow_private=True)
+    except ValueError as exc:
+        res = JsonResponse({"status": "error", "latency_ms": 0, "message": str(exc)}, status=400)
+        res["Cache-Control"] = "no-store"
+        return res
     start_ts = time.time()
 
     import requests
     try:
         oidc_url = f"{base_url}/.well-known/openid-configuration"
-        res = requests.get(oidc_url, timeout=3)
+        res = requests.get(oidc_url, timeout=3, allow_redirects=False)
         latency_ms = int((time.time() - start_ts) * 1000)
 
         if res.status_code == 200:
             data = res.json()
             jwks_uri = data.get("jwks_uri", f"{base_url}/.well-known/jwks.json")
-            jwks_res = requests.get(jwks_uri, timeout=3)
+            try:
+                jwks_uri = validate_outbound_url(jwks_uri, allow_private=True, require_same_origin_as=base_url)
+            except ValueError:
+                err_res = JsonResponse({
+                    "status": "error",
+                    "latency_ms": latency_ms,
+                    "message": "jwks_uri จาก Central IAM ไม่ปลอดภัยหรือไม่อยู่ใน Origin เดียวกัน",
+                }, status=502)
+                err_res["Cache-Control"] = "no-store"
+                return err_res
+            jwks_res = requests.get(jwks_uri, timeout=3, allow_redirects=False)
             keys = jwks_res.json().get("keys", []) if jwks_res.status_code == 200 else []
             key_id = keys[0].get("kid", "unknown") if keys else "none"
 
-            return JsonResponse({
+            response = JsonResponse({
                 "status": "connected",
                 "latency_ms": latency_ms,
                 "ciam_issuer": data.get("issuer", base_url),
@@ -708,22 +812,30 @@ def ciam_test_connection(request):
                 "key_id": key_id,
                 "message": "สามารถเชื่อมต่อไปยัง Window Asia Central IAM ได้อย่างสมบูรณ์",
             })
+            response["Cache-Control"] = "no-store"
+            return response
         else:
-            return JsonResponse({
+            response = JsonResponse({
                 "status": "error",
                 "latency_ms": latency_ms,
                 "message": f"Central IAM ตอบกลับสถานะ HTTP {res.status_code}",
             }, status=502)
+            response["Cache-Control"] = "no-store"
+            return response
     except Exception as exc:
         latency_ms = int((time.time() - start_ts) * 1000)
-        return JsonResponse({
+        logger.warning("CIAM test connection failed: %s", exc)
+        response = JsonResponse({
             "status": "disconnected",
             "latency_ms": latency_ms,
-            "message": f"ไม่สามารถเชื่อมต่อไปยัง Central IAM: {exc}",
+            "message": "ไม่สามารถเชื่อมต่อไปยัง Central IAM ได้ กรุณาตรวจสอบ URL และการเชื่อมต่อเครือข่าย",
         }, status=504)
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 @login_required
+@rate_limit("ciam_sync_now", limit=10, window=60, methods=("POST",), per_user=True)
 def ciam_sync_now(request):
     """Mandatory Spoke Mode C Immediate Sync Button: POST /api/settings/ciam-agent/sync-now (Section D.4)"""
     if request.method != "POST":

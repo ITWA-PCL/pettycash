@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 import re
 from .models import Budget, BusinessUnit, SystemSettings
+from .url_safety import validate_outbound_url
 
 
 class BusinessUnitForm(forms.ModelForm):
@@ -168,7 +169,28 @@ class SystemSettingsForm(forms.ModelForm):
         parts = urlsplit(value)
         if parts.scheme != 'https' or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment or parts.path:
             raise forms.ValidationError('ระบุ URL หลักแบบ HTTPS เช่น https://pettycash.windowasia.com โดยไม่ใส่ path')
-        return value
+        try:
+            return validate_outbound_url(value, allow_private=False, allowed_schemes=('https',))
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from None
+
+    def clean_ciam_base_url(self):
+        value = (self.cleaned_data.get('ciam_base_url') or '').strip()
+        if not value:
+            return ''
+        try:
+            return validate_outbound_url(value, allow_private=True)
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from None
+
+    def clean_ad_gateway_url(self):
+        value = (self.cleaned_data.get('ad_gateway_url') or '').strip()
+        if not value:
+            return ''
+        try:
+            return validate_outbound_url(value, allow_private=True)
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from None
 
     def clean_telegram_bot_token(self):
         value = self.cleaned_data.get('telegram_bot_token', '').strip()

@@ -52,7 +52,7 @@ def verify_ad_credentials(username: str, password: str) -> bool:
     try:
         origin_ip = configuration.ad_origin_ip or settings.AD_ORIGIN_IP
         headers = {"X-Forwarded-For": str(origin_ip)} if origin_ip else {}
-        response = requests.post(gateway_url, json=payload, headers=headers, timeout=10)
+        response = requests.post(gateway_url, json=payload, headers=headers, timeout=10, allow_redirects=False)
         response.raise_for_status()
         data = response.json()
     except requests.Timeout as exc:

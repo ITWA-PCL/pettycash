@@ -76,7 +76,7 @@ def probe_delivery(chat_id, token):
     try:
         response = requests.post(
             f"{settings.TELEGRAM_API_BASE_URL.rstrip('/')}/bot{token}/sendChatAction",
-            json={'chat_id': identity, 'action': 'typing'}, timeout=5,
+            json={'chat_id': identity, 'action': 'typing'}, timeout=5, allow_redirects=False,
         )
         data = response.json()
         if isinstance(data, dict) and data.get('ok') is True and data.get('result') is True:
@@ -119,7 +119,7 @@ def get_bot_username(token):
         return username
     try:
         response = requests.get(
-            f"{settings.TELEGRAM_API_BASE_URL.rstrip('/')}/bot{token}/getMe", timeout=5,
+            f"{settings.TELEGRAM_API_BASE_URL.rstrip('/')}/bot{token}/getMe", timeout=5, allow_redirects=False,
         )
         response.raise_for_status()
         data = response.json()

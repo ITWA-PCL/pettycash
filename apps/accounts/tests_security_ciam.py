@@ -181,7 +181,7 @@ class CentralIAMIntegrationTests(TestCase):
         data = res.json()
         self.assertIn("sso_enabled", data)
         self.assertIn("break_glass_active", data)
-        self.assertEqual(data["framework_version"], "2.17.0")
+        self.assertEqual(data["framework_version"], "2.18.0")
 
     def test_sso_authorize_url_generation(self):
         from apps.core.system_settings import get_system_settings
@@ -484,10 +484,10 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_FORWARDED_FOR="10.0.0.2, 172.18.0.5",
         )
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.17.0")
+        self.assertEqual(res.headers.get("X-CIAM-Framework-Version"), "2.18.0")
         data = res.json()
         self.assertEqual(data["status"], "success")
-        self.assertEqual(data["framework_version"], "2.17.0")
+        self.assertEqual(data["framework_version"], "2.18.0")
         self.assertEqual(data["application_name"], "Petty Cash")
         self.assertGreaterEqual(data["count"], 1)
         self.assertEqual(data["total_accounts"], data["count"])
@@ -532,7 +532,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(ad_res.status_code, 201)
-        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.17.0")
+        self.assertEqual(ad_res.headers.get("X-CIAM-Framework-Version"), "2.18.0")
         ad_data = ad_res.json()
         self.assertTrue(ad_data["success"])
         self.assertEqual(ad_data["username"], "somchai.p")
@@ -630,7 +630,7 @@ class CentralIAMIntegrationTests(TestCase):
             HTTP_X_CIAM_ORIGIN_IP="157.173.219.153",
         )
         self.assertEqual(patch_res.status_code, 200)
-        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.17.0")
+        self.assertEqual(patch_res.headers.get("X-CIAM-Framework-Version"), "2.18.0")
         self.assertFalse(patch_res.json()["is_active"])
 
         target.refresh_from_db()
@@ -763,7 +763,7 @@ class ModeCDirectoryAgentTests(TestCase):
         self.assertTrue(all(r["status"] == "COMPLETED" for r in results))
 
         sent_payload = mock_post.call_args.kwargs["json"]
-        self.assertEqual(sent_payload["framework_version"], "2.17.0")
+        self.assertEqual(sent_payload["framework_version"], "2.18.0")
         self.assertEqual(sent_payload["sync_type"], "FULL_SYNC")
 
         ad_user = User.objects.get(username="agent.ad.user")

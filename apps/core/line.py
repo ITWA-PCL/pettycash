@@ -27,7 +27,7 @@ def api_request(method, payload, *, retry_key=None, timeout=8):
     if retry_key:
         headers['X-Line-Retry-Key'] = retry_key
     try:
-        response = requests.post(f'{API_BASE}/{method}', json=payload, headers=headers, timeout=timeout)
+        response = requests.post(f'{API_BASE}/{method}', json=payload, headers=headers, timeout=timeout, allow_redirects=False)
         # A retry of an already accepted push is also successful.
         success = (response.status_code == 200
                    or (method == 'chat/loading/start' and response.status_code == 202)

@@ -17,6 +17,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from apps.accounts.models import User
+from apps.accounts.rate_limit import rate_limit
 from .forms import ClaimItemFormSet, ClaimRequestForm
 from .telegram_totals import daily_approval_breakdown, telegram_message_parts
 from .policies import expense_month_error
@@ -937,6 +938,7 @@ def claim_list(request):
 
 
 @login_required
+@rate_limit("claim_export", limit=15, window=60, methods=("GET",), per_user=True)
 def claim_export(request):
     if not can_export_claims(request.user):
         return HttpResponseForbidden("คุณไม่มีสิทธิ์ส่งออกข้อมูล")

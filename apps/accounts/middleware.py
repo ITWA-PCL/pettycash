@@ -60,6 +60,7 @@ class IdleTimeoutMiddleware:
         "/api/v1/directory/",
         "/api/directory/",
         "/telegram/webhook/",
+        "/line/webhook/",
     )
 
     def __init__(self, get_response):
@@ -186,6 +187,7 @@ class PasswordRotationMiddleware:
                     reverse("forced_password_change"),
                     reverse("logout"),
                     reverse("telegram_webhook"),
+                    reverse("line_webhook"),
                 }
                 if (
                     request.path not in allowed_paths

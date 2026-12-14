@@ -13,6 +13,14 @@ if not isinstance(SECRET_KEY_FALLBACKS, list) or any(not isinstance(key, str) fo
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() == "true"
 ALLOWED_HOSTS = [host.strip() for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if host.strip()]
 
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+X_FRAME_OPTIONS = "DENY"
+
+_trusted_proxies_raw = [item.strip() for item in os.getenv("DJANGO_TRUSTED_PROXIES", "").split(",") if item.strip()]
+if _trusted_proxies_raw:
+    TRUSTED_PROXIES = list(dict.fromkeys(["127.0.0.1", "::1", *_trusted_proxies_raw]))
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -28,10 +36,12 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.core.security_middleware.JsonPayloadLimitMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.locale.LocaleMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
+    "apps.core.security_middleware.AdminLoginRateLimitMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "apps.accounts.middleware.IdleTimeoutMiddleware",
     "apps.accounts.middleware.PasswordRotationMiddleware",

@@ -95,3 +95,17 @@ flowchart LR
 - ผู้รับสรุปรวมเพิ่มเติมเป็นตัวเลือกแอดมินกำหนด ส่งอีก scope แยกจากรายบุคคล ถ้าไม่มีอีเมล/อีเมลผิด จะแสดงชื่อในผลรอบส่งให้แก้ ไม่มีการส่งแทนไปหาคนอื่น
 - ใช้วัน/เวลาประเทศไทย เก็บผลแยกผู้รับและล็อกวันส่ง ผู้รับสำเร็จแล้วไม่ส่งซ้ำเมื่อ retry หรือ `--force`; คนที่ล้มเหลว/แก้อีเมลใหม่ลองใหม่ได้ในรอบตรวจถัดไป การทดสอบส่งอีเมลหนึ่งคนไม่กินรอบรายวัน
 - ประวัติแสดงล่าสุดบนสุดโดยไม่เปลี่ยนลำดับข้อมูลที่ business logic ใช้ วันที่เต็มแสดง dd/mm/yyyy ค.ศ.; งวดค่าใช้จ่ายยังเดือน/ปีแบบเดิม
+
+## 6. OWASP API Security Top 10 (2023) & ThaiCERT Hardening Flow (`v2.18.0`)
+
+```mermaid
+flowchart TD
+    Req["Incoming HTTP Request"] --> Size["JsonPayloadLimitMiddleware (> 2 MB on /api & webhooks -> 413)"]
+    Size --> Rate["Admin / Scoped Rate Limiter (429 + Retry-After + API_RATE_LIMITED log)"]
+    Rate --> Auth{"Auth & RBAC Check"}
+    Auth -->|"Unauth JSON API"| E401["401 JSON (Cache-Control: no-store)"]
+    Auth -->|"AUDITOR (Read-Only)"| RO["GET Blueprint / Overview / Health / Operations Only (POST -> 403)"]
+    Auth -->|"Authorized"| Guard{"SSRF & Redirect Safety"}
+    Guard -->|"Metadata / Cross-Origin JWKS / Open Redirect"| E400["400 Reject / Safe Dashboard Fallback"]
+    Guard -->|"Outbound HTTP"| Out["allow_redirects=False + Explicit Timeout"]
+```

@@ -4,28 +4,34 @@
 
 | Endpoint / Symbol | Module | Purpose & Business Rule |
 | :--- | :--- | :--- |
-| `GET/POST /login/` (`login_view`) | `apps/accounts/views.py` | AD / Local login, Bot Defense (3 layers), Break-Glass banner & `idle_timeout` notice, sets `sso_force_reauth_reason` on `?reason=idle_timeout`, renders `#sso-login-button` with `prompt=login&reason=idle_timeout`, sets session timers, logs `BG-02` on Break-Glass AD login |
+| `GET/POST /login/` (`login_view`) | `apps/accounts/views.py` | AD / Local login, Bot Defense (3 layers), Break-Glass banner & `idle_timeout` notice, sets `sso_force_reauth_reason` on `?reason=idle_timeout`, renders `#sso-login-button` (below form on mobile `<= 720px`), `Cache-Control: no-store`, logs `BG-02` on Break-Glass AD login |
 | `POST/GET /logout/` (`logout_view`) | `apps/accounts/views.py` | Manual logout (SSO -> CIAM Portal, Local -> `/login/`); on `reason=idle_timeout`, logs `TO-01`, sets re-auth flag, and routes SSO through CIAM Coordinated Logout (JSON `logout_redirect_url` for AJAX) |
 | `GET /api/v1/auth/login-challenge` (`login_challenge_view`) | `apps/accounts/views.py` | Issues HMAC-SHA256 server-signed challenge (`Cache-Control: no-store`) |
 | `POST /api/auth/session/keepalive/` (`session_keepalive_view`) | `apps/accounts/views.py` | Extends `last_activity_at` from warning modal; returns `401` + `X-Session-Expired` if expired |
 | `GET /auth/start/`, `/auth/sso/login/` | `apps/accounts/views.py` | RFC 9700 Seamless SSO Initiation Bounce & PKCE S256 redirect; forwards `prompt=login&reason=idle_timeout` when flagged |
 | `GET/POST /auth/sso/callback/`, `/auth/callback/` | `apps/accounts/views.py`, `ciam_sso.py` | Validates state, PKCE verifier, RS256 JWKS, binds `ciam_sub`, checks `is_active`, preserves return target, clears `sso_force_reauth_reason` |
-| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.17.0`) |
-| `POST /api/auth/sso/authorize-url/` | `apps/accounts/views.py` | Generates PKCE authorize URL (supports `prompt=login` & `reason=idle_timeout`); returns `503` if SSO disabled or Break-Glass active |
+| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.18.0`) |
+| `POST /api/auth/sso/authorize-url/` | `apps/accounts/views.py` | Generates PKCE authorize URL (POST-only, validates `redirect_uri` host, scoped rate-limit, `no-store`); returns `503` if SSO disabled or Break-Glass active |
 | `build_ciam_idle_logout_url`, `build_sso_authorize_url` | `apps/accounts/ciam_sso.py` | Builds Coordinated CIAM `/api/v1/oauth/logout?full_logout=1&reason=idle_timeout` URL and PKCE `/oauth/authorize` URL with `prompt=login` |
 | `POST /api/auth/sso/break-glass-toggle/` | `apps/accounts/views.py` | Admin-only toggle for Break-Glass mode, writes `TransactionLog` & Telegram alert |
-| `GET/POST /api/v1/directory/accounts` (+ `/api/directory/accounts`) | `apps/accounts/views.py` | M2M Directory Inventory & Real DB Provisioning (`X-Management-API-Key` + Origin IP Whitelist) |
-| `PATCH /api/v1/directory/accounts/<username>/status` | `apps/accounts/views.py` | M2M 1-Click Offboarding / Reactivation with protected admin guard & session revocation |
+| `GET/POST /api/v1/directory/accounts` (+ `/api/directory/accounts`) | `apps/accounts/views.py` | M2M Directory Inventory (optional `limit`/`offset`) & Real DB Provisioning (`X-Management-API-Key`, optional `X-Request-Timestamp` `<= 300s`, Origin IP Whitelist, `no-store`) |
+| `PATCH /api/v1/directory/accounts/<username>/status` | `apps/accounts/views.py` | M2M 1-Click Offboarding / Reactivation with protected admin guard, session revocation & `no-store` |
+| `rate_limit(...)`, `reset_all_rate_limits()` | `apps/accounts/rate_limit.py` | Scoped sliding-window rate limiter for SSO, outbound test messages, exports, and login challenge |
 | `verify_bot_defense`, `create_login_challenge`, `verify_login_challenge` | `apps/accounts/bot_defense.py` | Rate limiter (10 req/60s), Honeypot (`corporate_fax`, `security_honey`), HMAC timing guard (`>= 350ms`, `<= 24h`) |
 | `IdleTimeoutMiddleware`, `PasswordRotationMiddleware`, `SignatureOnboardingMiddleware` | `apps/accounts/middleware.py` | Enforces Dual-Timer Idle/TTL limits + Coordinated SSO Idle Logout (`logout_redirect_url`), 90-day local password rotation, first-login signature |
+| `can_manage_users`, `can_view_audit_and_blueprint` | `apps/accounts/views.py` | Separates `SUPER_ADMIN` write access from `AUDITOR` (`ผู้ตรวจสอบ`) read-only audit/blueprint access |
 
 ## 2. System Settings, Sync, Audit & Blueprint (`apps/core`)
 
 | Endpoint / Symbol | Module | Purpose & Business Rule |
 | :--- | :--- | :--- |
-| `GET/POST /settings/system/` (`system_settings`) | `apps/core/views.py` | Super Admin web settings UI (logs `UPDATE_SYSTEM_SETTINGS` and `CFG-01` for `ciam_*` changes) |
-| `GET/PUT /api/settings/ciam-sso/` (`ciam_settings_api`) | `apps/core/views.py` | Masked secrets GET & dynamic PUT for CIAM, session TTL, idle timeout & warning seconds |
-| `POST /api/settings/ciam-sso/test-connection/` | `apps/core/views.py` | Tests `.well-known/openid-configuration` & JWKS latency from server |
+| `GET/POST /settings/system/` (`system_settings`) | `apps/core/views.py` | Super Admin web settings UI (logs `UPDATE_SYSTEM_SETTINGS`, `CFG-01`, and `BG-01` + Telegram alert on Break-Glass toggle) |
+| `GET/PUT /api/settings/ciam-sso/` (`ciam_settings_api`) | `apps/core/views.py` | `401`/`403` JSON, `405` guard, masked secrets GET & dynamic PUT with SSRF validation and `no-store` |
+| `POST /api/settings/ciam-sso/test-connection/` | `apps/core/views.py` | Tests `.well-known/openid-configuration` & same-origin JWKS (`allow_redirects=False`, safe generic error, rate-limited) |
+| `validate_outbound_url`, `validate_outbound_host` | `apps/core/url_safety.py` | SSRF validator blocking Cloud Metadata (`169.254.0.0/16`, `metadata.google.internal`, `fd00:ec2::254`), embedded credentials, and private public URLs |
+| `JsonPayloadLimitMiddleware`, `AdminLoginRateLimitMiddleware` | `apps/core/security_middleware.py` | Enforces 2 MB JSON/webhook payload cap (`413`) and `/admin/login/` IP rate limit (`429`) |
+| `handler403`, `handler404`, `handler500` | `apps/core/error_handlers.py` | Safe JSON errors for APIs and static HTML error templates (`403.html`, `404.html`, `500.html`) without stack traces |
+| `paginate(...)` | `apps/core/pagination.py` | Paginates tables with `MAX_PAGE_SIZE = 100` (maps legacy `page_size=all` to `100`) |
 | `POST /api/settings/ciam-agent/sync-now/` (`ciam_sync_now`) | `apps/core/views.py`, `ciam_agent.py` | Triggers immediate Mode C `FULL_SYNC` against CIAM heartbeat API |
 | `GET /settings/system/blueprint/` (`system_blueprint_view`) | `apps/core/blueprint.py` | Admin-only System Blueprint viewer (TOC, search, Mermaid, Export `.md`, Print/PDF) |
 | `GET /api/v1/system/blueprint` (`system_blueprint_api`) | `apps/core/blueprint.py` | Admin-only JSON API returning `docs/blueprint/*.md` sections + logs `VIEW_SYSTEM_BLUEPRINT` |

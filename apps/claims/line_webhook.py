@@ -15,6 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from apps.accounts.models import User
+from apps.accounts.rate_limit import rate_limit
 from apps.core import line
 from apps.core.audit import log_event
 from apps.core.system_settings import get_system_settings
@@ -147,6 +148,7 @@ def webhook(request):
 
 @login_required
 @require_POST
+@rate_limit('line_test', limit=10, window=60, methods=('POST',), per_user=True)
 def test_message(request):
     from apps.accounts.views import can_manage_users
     if not can_manage_users(request.user):

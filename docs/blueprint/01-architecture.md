@@ -1,14 +1,14 @@
 # 01 — System Architecture (Petty Cash)
 
 > **Application:** Window Asia Petty Cash Management (`pettycash`)
-> **Central IAM Standard:** v2.17.0 (Zero-Trust Cross-App Idle Timeout Enforcement, `prompt=login`, Coordinated SSO Logout — Mode A Cloud Two-Way + Mode C Outbound Sync Ready)
+> **Central IAM Standard:** v2.18.0 (OWASP API Security Top 10 - 2023 Compliance & ThaiCERT Baseline + Zero-Trust Cross-App Idle Timeout Enforcement — Mode A Cloud Two-Way + Mode C Outbound Sync Ready)
 > **Zero-Secrets Rule:** เอกสารนี้ระบุเฉพาะชื่อตัวแปร Environment และคีย์ในตาราง `SystemSettings` เท่านั้น ห้ามใส่รหัสผ่านหรือ Secret จริง
 
 ## 1. Technology Stack & Runtime Components
 
 | Component | Technology / Version | Port / Role | Reference |
 | :--- | :--- | :--- | :--- |
-| **Web Backend** | Python 3.14, Django 5.2.17, Gunicorn (2 workers) | Port `8000` (internal container) | `deploy/Dockerfile`, `config/settings.py` |
+| **Web Backend** | Python 3.14, Django 5.2.20, Gunicorn (2 workers) | Port `8000` (internal container) | `deploy/Dockerfile`, `config/settings.py` |
 | **Reverse Proxy** | NGINX `1.30.7-alpine` behind Traefik TLS | Port `8080` -> HTTPS `443` | `deploy/compose.yml`, `deploy/nginx.conf` |
 | **Database** | PostgreSQL 17 Alpine (Prod) / SQLite (Local Dev) | Port `5432` | `config/settings.py`, `deploy/production.py` |
 | **Cache / Broker** | Redis 7 Alpine | Port `6379` | `deploy/compose.yml` |
@@ -32,17 +32,20 @@ flowchart TD
 
 ## 3. Security & Middleware Pipeline (`config/settings.py`)
 
-1. `SecurityMiddleware` & `SessionMiddleware`
-2. `LocaleMiddleware`, `CommonMiddleware`, `CsrfViewMiddleware`
-3. `AuthenticationMiddleware`
-4. `IdleTimeoutMiddleware`: Dual-Timer (Hard Limit `ciam_session_ttl_minutes`, Sliding Idle `ciam_idle_timeout_minutes`), exempts background polls from resetting `last_activity_at`
-5. `PasswordRotationMiddleware`: 90-day local password rotation + `must_change_password` gate (exempts AD accounts and M2M API)
-6. `MaintenanceModeMiddleware`: 503 maintenance screen for non-admin users
-7. `SignatureOnboardingMiddleware`: redirects to signature setup if `require_signature_on_first_login` is enabled
+1. `SecurityMiddleware` (`SECURE_CONTENT_TYPE_NOSNIFF=True`, `SECURE_REFERRER_POLICY=strict-origin-when-cross-origin`, `X_FRAME_OPTIONS=DENY`)
+2. `JsonPayloadLimitMiddleware` (rejects `> 2 MB` payloads on `/api/`, `/telegram/webhook/`, `/line/webhook/` with `HTTP 413` while leaving `multipart/form-data` attachments unaffected)
+3. `SessionMiddleware`, `LocaleMiddleware`, `CommonMiddleware`, `CsrfViewMiddleware`
+4. `AdminLoginRateLimitMiddleware` (applies `SpokeRateLimiter` 10 req/60s to `POST /admin/login/`)
+5. `AuthenticationMiddleware`
+6. `IdleTimeoutMiddleware`: Dual-Timer (Hard Limit `ciam_session_ttl_minutes`, Sliding Idle `ciam_idle_timeout_minutes`), exempts webhooks & background polls from resetting `last_activity_at`
+7. `PasswordRotationMiddleware`: 90-day local password rotation + `must_change_password` gate (exempts AD accounts, webhooks, and M2M API)
+8. `MaintenanceModeMiddleware`: 503 maintenance screen for non-admin users
+9. `SignatureOnboardingMiddleware`: redirects to signature setup if `require_signature_on_first_login` is enabled
+10. Custom Safe Error Handlers (`apps/core/error_handlers.py`): returns JSON without stack traces for `/api/` or JSON-Accept requests and standalone HTML templates (`403.html`, `404.html`, `500.html`) for web pages
 
 ## 4. Environment Variables vs Dynamic Database Settings
 
-- **Server Infrastructure (`.env` / `production.env`):** `DJANGO_SECRET_KEY`, `DJANGO_SECRET_KEY_FALLBACKS`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `POSTGRES_*`, `REDIS_URL`, `PUBLIC_BASE_URL`, `PC_INTEGRATIONS_ENABLED`, `PC_SCHEDULERS_ENABLED`.
+- **Server Infrastructure (`.env` / `production.env`):** `DJANGO_SECRET_KEY`, `DJANGO_SECRET_KEY_FALLBACKS`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_TRUSTED_PROXIES`, `POSTGRES_*`, `REDIS_URL`, `PUBLIC_BASE_URL`, `PC_INTEGRATIONS_ENABLED`, `PC_SCHEDULERS_ENABLED`.
 - **Dynamic Runtime Settings (`core_systemsettings` DB table — Zero `.env` Dependency):** `ciam_base_url`, `ciam_client_id`, `ciam_client_secret` (encrypted), `ciam_m2m_key` (encrypted), `ciam_sso_enabled`, `ciam_break_glass_active`, `ciam_auto_provision_group`, `ciam_session_ttl_minutes`, `ciam_idle_timeout_minutes`, `ciam_idle_warning_seconds`, `ad_gateway_url`, `ad_secret_key` (encrypted), `telegram_bot_token` (encrypted), `telegram_webhook_secret` (encrypted).
 
 ## 5. LINE และ SMTP (11 ธันวาคม 2026)

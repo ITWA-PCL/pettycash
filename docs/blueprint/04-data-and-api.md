@@ -48,19 +48,52 @@ erDiagram
 | `ผู้บริหาร` (`EXECUTIVE_APPROVER`) | Yes | Over-threshold / legacy | No | No | `403 Forbidden` |
 | `ผู้อนุมัติบัญชี` (`ACCOUNTING_APPROVER`) | Yes | Accounting approval queue | No | No | `403 Forbidden` |
 | `เจ้าหน้าที่บัญชี` (`ACCOUNTANT`) | Yes | Budget / payment prep | Pay & record clearance | No | `403 Forbidden` |
+| `ผู้ตรวจสอบ` (`AUDITOR` Read-Only) | Yes (own) | No | No | Read-only (`system_overview`, `admin_operations` GET, `health`) | Read-Only (`VIEW` / `EXPORT`) |
 | `ผู้ดูแลระบบ` (`SUPER_ADMIN` / `is_superuser`) | Yes | Admin oversight | Admin oversight | Full (`system_settings`, `user_list`) | Full (`VIEW` / `EXPORT`) |
 
 ## 4. Standard Central IAM API Matrix
 
 | Channel | Method & Path | Auth | Framework Header |
 | :--- | :--- | :--- | :--- |
-| **A (Settings)** | `GET/PUT /api/settings/ciam-sso/`, `POST .../test-connection/` | `SUPER_ADMIN` session | - |
-| **B (SSO)** | `GET /api/auth/sso/config/`, `POST /api/auth/sso/authorize-url/`, `/auth/sso/callback/`, `/auth/start/`, `POST /api/auth/sso/break-glass-toggle/` | Public (except Break-Glass = Admin) | `framework_version: 2.17.0` |
-| **C (M2M)** | `GET/POST /api/v1/directory/accounts`, `PATCH /api/v1/directory/accounts/<username>/status` (+ `/api/directory/...`) | `X-Management-API-Key` + Origin IP | `X-CIAM-Framework-Version: 2.17.0` |
-| **D (Agent)** | `POST /api/settings/ciam-agent/sync-now/` -> `${ciam_base_url}/api/v1/agent/heartbeat` | `SUPER_ADMIN` -> `X-Spoke-API-Key` | `framework_version: 2.17.0` |
-| **F (Bot)** | `GET /api/v1/auth/login-challenge` | Public (`no-store`) | - |
+| **A (Settings)** | `GET/PUT /api/settings/ciam-sso/`, `POST .../test-connection/` | `SUPER_ADMIN` session (`401`/`403` JSON) | `Cache-Control: no-store` |
+| **B (SSO)** | `GET /api/auth/sso/config/`, `POST /api/auth/sso/authorize-url/`, `/auth/sso/callback/`, `/auth/start/`, `POST /api/auth/sso/break-glass-toggle/` | Public (except Break-Glass = Admin) | `framework_version: 2.18.0` |
+| **C (M2M)** | `GET/POST /api/v1/directory/accounts`, `PATCH /api/v1/directory/accounts/<username>/status` (+ `/api/directory/...`) | `X-Management-API-Key` + `X-Request-Timestamp` + Origin IP | `X-CIAM-Framework-Version: 2.18.0` |
+| **D (Agent)** | `POST /api/settings/ciam-agent/sync-now/` -> `${ciam_base_url}/api/v1/agent/heartbeat` | `SUPER_ADMIN` -> `X-Spoke-API-Key` | `framework_version: 2.18.0` |
+| **F (Bot)** | `GET /api/v1/auth/login-challenge` | Public (`no-store`, rate-limited) | - |
 | **H (Session)** | `POST /api/auth/session/keepalive/`, `POST /logout/?reason=idle_timeout` | Authenticated session | `X-Session-Expired` + `logout_redirect_url` |
-| **I (Blueprint)** | `GET /api/v1/system/blueprint`, `GET /api/v1/system/blueprint/export` | `SUPER_ADMIN` (`403` otherwise) | `framework_version: 2.17.0` |
+| **I (Blueprint)** | `GET /api/v1/system/blueprint`, `GET /api/v1/system/blueprint/export` | `SUPER_ADMIN` / `AUDITOR` (`403` otherwise) | `framework_version: 2.18.0` |
+
+## 5. Complete API & Route Inventory (OWASP API9:2023)
+
+| Method(s) | Path | Min Role / Auth | Purpose | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET`, `POST` | `/login/`, `/admin/` | Public / Staff | Web Login (3-layer Bot Defense) & Django Admin (rate-limited) | `ACTIVE` |
+| `POST`, `GET` | `/logout/` | Session | Manual & Coordinated SSO Idle Timeout Logout | `ACTIVE` |
+| `GET` | `/api/v1/auth/login-challenge` | Public (`no-store`, rate-limited) | Clock-Skew-Proof HMAC Login Challenge | `ACTIVE` |
+| `POST` | `/api/auth/session/keepalive/` | Authenticated | Extend sliding idle timeout window | `ACTIVE` |
+| `GET` | `/auth/start/`, `/auth/sso/login/` | Public (rate-limited) | RFC 9700 SSO start & PKCE S256 redirect | `ACTIVE` |
+| `GET`, `POST` | `/auth/sso/callback/`, `/auth/callback/`, `/api/auth/sso/callback/` | Public (state + PKCE bound) | OIDC token exchange & RS256 JWKS verification | `ACTIVE` |
+| `GET` | `/api/auth/sso/config/` | Public | Public SSO state & `framework_version: 2.18.0` | `ACTIVE` |
+| `POST` | `/api/auth/sso/authorize-url/` | Public (rate-limited) | PKCE authorize URL with host-validated `redirect_uri` | `ACTIVE` |
+| `POST` | `/api/auth/sso/break-glass-toggle/` | `SUPER_ADMIN` | Toggle Break-Glass mode + `BG-01` + Telegram alert | `ACTIVE` |
+| `GET`, `POST` | `/api/v1/directory/accounts`, `/api/directory/accounts` | M2M Key + Origin IP | Directory inventory (optional `limit`/`offset`) & provisioning | `ACTIVE` |
+| `PATCH`, `PUT`, `POST` | `/api/v1/directory/accounts/<username>/status`, `/api/directory/accounts/<username>/status` | M2M Key + Origin IP | 1-Click offboarding & reactivation | `ACTIVE` |
+| `GET`, `PUT`, `POST` | `/api/settings/ciam-sso/` | `SUPER_ADMIN` | Runtime CIAM & idle settings (SSRF guarded) | `ACTIVE` |
+| `POST` | `/api/settings/ciam-sso/test-connection/` | `SUPER_ADMIN` (rate-limited) | OIDC discovery & same-origin JWKS health test | `ACTIVE` |
+| `POST` | `/api/settings/ciam-agent/sync-now/` | `SUPER_ADMIN` (rate-limited) | Mode C immediate `FULL_SYNC` heartbeat | `ACTIVE` |
+| `GET` | `/settings/system/blueprint/`, `/api/v1/system/blueprint`, `/api/system/blueprint` | `SUPER_ADMIN` / `AUDITOR` | System Blueprint viewer & JSON API | `ACTIVE` |
+| `GET` | `/api/v1/system/blueprint/export`, `/api/system/blueprint/export` | `SUPER_ADMIN` / `AUDITOR` (rate-limited) | Export Blueprint `.md` bundle | `ACTIVE` |
+| `GET`, `POST` | `/settings/system/`, `/settings/system/email/`, `/settings/system/server/`, `/settings/system/telegram-webhook/` | `SUPER_ADMIN` | System, SMTP, deployment profile & Telegram webhook settings | `ACTIVE` |
+| `GET` | `/settings/system/email/preview/` | `SUPER_ADMIN` | Preview SMTP digest (`SAMEORIGIN`, CSP) | `ACTIVE` |
+| `POST` | `/settings/system/email/test/` | `SUPER_ADMIN` (rate-limited) | Send single test email via saved SMTP config | `ACTIVE` |
+| `GET` | `/settings/overview/`, `/settings/overview/health/` | `SUPER_ADMIN` / `AUDITOR` | Read-only operational monitor & web health | `ACTIVE` |
+| `GET`, `POST` | `/settings/operations/` | `SUPER_ADMIN` (GET: `AUDITOR`) | System checks & Admin Audit Log (POST forbidden for `AUDITOR`) | `ACTIVE` |
+| `GET`, `POST` | `/settings/users/`, `/settings/users/new/`, `/settings/users/<id>/`, `.../toggle-active/`, `.../delete/` | `SUPER_ADMIN` | User & role lifecycle management | `ACTIVE` |
+| `GET`, `POST` | `/users/line/contacts/`, `/users/line/test/`, `/settings/users/telegram/test/` | `SUPER_ADMIN` (tests rate-limited) | LINE OA friend lookup & channel test messages | `ACTIVE` |
+| `POST` | `/telegram/webhook/`, `/line/webhook/` | Signed Webhook Secret / HMAC | Telegram & LINE bot callbacks (`<= 2 MB` / `<= 1 MB`) | `ACTIVE` |
+| `GET`, `POST` | `/`, `/dashboard/tracking/`, `/notifications/*`, `/profile/*` | Authenticated | Dashboard, notifications, theme, profile, signature & password change | `ACTIVE` |
+| `GET`, `POST` | `/budget/`, `/budget/import/`, `/budget/import/template/`, `/budget/<id>/delete/`, `/business-units/<id>/delete/` | Budget Master Roles (`SUPER_ADMIN`, `ACCOUNTANT`, `ACCOUNTING_APPROVER`, CFO) | BU & Budget master data management | `ACTIVE` |
+| `GET`, `POST` | `/claims/*` (create, edit, submit, approve, pay, clear, print, attachments, export) | Authenticated + Record Ownership / Workflow Role | Claim lifecycle, attachments, slips & rate-limited Excel export | `ACTIVE` |
 
 ## 5. ข้อมูลช่องทางแจ้งเตือนและ migration รวม (11 ธันวาคม 2026)
 

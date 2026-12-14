@@ -39,6 +39,7 @@ def telegram_api_request(method: str, payload: dict) -> bool:
             f"{settings.TELEGRAM_API_BASE_URL.rstrip('/')}/bot{telegram_token()}/{method}",
             json=payload,
             timeout=8,
+            allow_redirects=False,
         )
         response.raise_for_status()
     except requests.RequestException:
