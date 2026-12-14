@@ -193,7 +193,7 @@ def exchange_code_and_login(
 
     # 1. Exchange Code
     try:
-        res = requests.post(token_url, data=token_payload, timeout=10)
+        res = requests.post(token_url, data=token_payload, timeout=10, allow_redirects=False)
         if res.status_code != 200:
             err_msg = f"Token exchange failed (HTTP {res.status_code}): {res.text[:200]}"
             logger.error("CIAM Token Exchange Error: %s", err_msg)
@@ -239,7 +239,7 @@ def exchange_code_and_login(
             triggered_by="system:ciam",
             request=request,
         )
-        return None, err_msg
+        return None, "การตรวจสอบ JWT Token ล้มเหลว กรุณาเข้าสู่ระบบใหม่อีกครั้ง"
 
     # 3. Read Claims from Central IAM / Active Directory
     raw_claim_origin = claims.get("ciam_origin_ip")

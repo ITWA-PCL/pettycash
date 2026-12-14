@@ -229,7 +229,12 @@ html.dark-mode .login-sso-button { color: #fff; }
   .login-page .showcase-trust { margin-top: .6rem; font-size: .58rem; }
   .login-page .login-panel { place-items: start center; min-height: calc(100svh - 156px); padding: 1rem 1.25rem max(1rem, env(safe-area-inset-bottom)); }
   .login-page .login-card { gap: .75rem; }
-  .login-page .sso-launch-wrap { gap: .85rem; }
+  .login-page .login-card > * { order: 0; }
+  .login-page .sso-launch-wrap { gap: .85rem; order: 2; margin-top: .25rem; }
+  .login-page .sso-launch-wrap .login-method-divider { order: -1; }
+  .login-page .sso-launch-wrap .login-sso-button { order: 1; }
+  .login-page .login-help { order: 3; }
+  .login-page .login-credit { order: 4; }
   .login-page .login-card h2 { font-size: 1.65rem; }
   .login-page .login-description { font-size: .82rem; line-height: 1.7; }
   .login-page .field-group { gap: .4rem; }

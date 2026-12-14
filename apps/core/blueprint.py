@@ -13,7 +13,8 @@ from django.http import HttpResponse, HttpResponseForbidden, HttpResponseNotAllo
 from django.shortcuts import render
 from django.utils import timezone
 
-from apps.accounts.views import can_manage_users
+from apps.accounts.rate_limit import rate_limit
+from apps.accounts.views import can_view_audit_and_blueprint
 from apps.core.audit import log_event, record_transaction_log
 from apps.core.ciam_agent import CIAM_FRAMEWORK_VERSION
 
@@ -223,7 +224,7 @@ def system_blueprint_api(request):
     """GET /api/v1/system/blueprint (Admin-Only RBAC - Section 15.2)."""
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
-    if not request.user.is_authenticated or not can_manage_users(request.user):
+    if not request.user.is_authenticated or not can_view_audit_and_blueprint(request.user):
         return JsonResponse({"detail": "Forbidden: Administrator access required"}, status=403)
 
     payload = load_blueprint_payload(include_html=False)
@@ -242,11 +243,12 @@ def system_blueprint_api(request):
     return response
 
 
+@rate_limit("blueprint_export", limit=15, window=60, methods=("GET",), per_user=True)
 def system_blueprint_export_api(request):
     """GET /api/v1/system/blueprint/export (Admin-Only Markdown Export - Section 15.2)."""
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
-    if not request.user.is_authenticated or not can_manage_users(request.user):
+    if not request.user.is_authenticated or not can_view_audit_and_blueprint(request.user):
         return JsonResponse({"detail": "Forbidden: Administrator access required"}, status=403)
 
     markdown_body, filename = build_blueprint_export_markdown()
@@ -269,7 +271,7 @@ def system_blueprint_export_api(request):
 @login_required
 def system_blueprint_view(request):
     """GET /settings/system/blueprint/ (Admin-Only UI Viewer - Section 15.3)."""
-    if not can_manage_users(request.user):
+    if not can_view_audit_and_blueprint(request.user):
         return HttpResponseForbidden("สำหรับผู้ดูแลระบบเท่านั้น")
 
     payload = load_blueprint_payload(include_html=True)

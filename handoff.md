@@ -1,5 +1,42 @@
 # บันทึกส่งต่องาน: Petty Cash
 
+## ข้อกำหนดบังคับก่อนเริ่มงาน (Mandatory Pre-Work SOP)
+
+- **ทุกครั้งก่อนเริ่มงาน (Mandatory Pre-Work SOP):** ต้อง (1) อ่าน `HANDOFF.md`, (2) ดึงและซิงก์โค้ดล่าสุดจาก `origin/main` เข้า branch `Sec1` (`git fetch origin` และ `git merge --ff-only origin/main` / `git pull origin main` พร้อมรัน `manage.py migrate` หากมี migration ใหม่), และ (3) **แจ้งยืนยันสถานะให้ผู้ใช้ทราบทุกครั้งว่าได้อ่าน `HANDOFF.md` และ Pull จาก `main` เรียบร้อยแล้วก่อนเริ่มลงมือพัฒนา**
+- **ข้อกำหนดการ Push:** ทำงานและ push เฉพาะ branch `Sec1` (`git push -u origin Sec1`) เท่านั้น ห้าม push เข้า `main` หรือ branch อื่นโดยตรง และตรวจ `git status` เสมอว่าไม่มี `.env`, รหัสผ่าน, ไฟล์ฐานข้อมูล หรือข้อมูลจริงปนเปื้อน
+
+## 14 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.18.0 (OWASP API Security Top 10 - 2023) ครบทั้ง 4 เฟส (Sec1)
+
+- **1. ซิงก์ `origin/main` เข้า `Sec1` ก่อนเริ่มพัฒนา:**
+  - อ่าน `HANDOFF.md` และรัน `git fetch origin` + `git merge --ff-only origin/main` บน branch `Sec1` แล้ว (อยู่ที่ commit `49ec49d`, `Already up to date.`) และ `manage.py migrate --check` ไม่พบ migration ค้างก่อนเริ่มพัฒนา
+- **2. เฟส 1 — Zero-Risk API & Transport Hardening (API2, API3, API8, API10):**
+  - ตั้งค่า Security Headers มาตรฐานใน `config/settings.py` และ `deploy/production.py` (`SECURE_CONTENT_TYPE_NOSNIFF = True`, `SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"`, `X_FRAME_OPTIONS = "DENY"` โดยคง `@xframe_options_sameorigin` / `SAMEORIGIN` เฉพาะหน้าพรีวิวไฟล์แนบ, สลิป และตัวอย่างอีเมล) พร้อมรองรับ `DJANGO_TRUSTED_PROXIES`
+  - ปิด Redirect อัตโนมัติ (`allow_redirects=False`) ในทุกจุดที่เรียก `requests.get`/`requests.post` ออกภายนอก (`ciam_sso.py`, `ciam_agent.py`, `core/views.py`, `ad_auth.py`, `telegram.py`, `telegram_connection.py`, `line.py`, `line_contacts.py`)
+  - ปรับ `ciam_settings_api`, `ciam_test_connection`, `sso_break_glass_toggle` ให้คืน `401`/`403` JSON (ไม่ redirect 302), ตรวจ HTTP Method (`405`), ตรวจตัวเลขผิดพลาด (`400`), ไม่เปิดเผย exception ดิบกลับ Client และรองรับการอัปเดต `ciam_ad_gateway_url`
+  - เพิ่ม `Cache-Control: no-store` บนเส้นทาง Login/Auth/CIAM Settings/Directory, แก้ Open Redirect ใน `mark_notifications_read`/`notification_open` และ `sso_authorize_url_view` (`_is_allowed_sso_redirect_uri`), เพิ่ม `TransactionLog` (`export_server_configuration`) เมื่อดาวน์โหลด `production.env`, ยกเว้น `/line/webhook/` ใน `IdleTimeoutMiddleware` และ `PasswordRotationMiddleware`, และเพิ่ม `apps/core/error_handlers.py` + `templates/{403,404,500}.html`
+- **3. เฟส 2 — SSRF Blocker, JSON 2 MB Cap, Scoped Rate Limiting & Pagination Cap (API4, API6, API7):**
+  - สร้าง `apps/core/url_safety.py` (`validate_outbound_url`, `validate_outbound_host`) บล็อก Cloud Metadata / Link-Local (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `metadata.google.internal`) และ Embedded Credentials โดยยังคงอนุญาต Internal LAN/Docker สำหรับ `ciam_base_url` / `ad_gateway_url`, บังคับ Strict Public HTTPS สำหรับ `public_base_url`, และตรวจ Origin ของ `jwks_uri` ใน `ciam_test_connection`
+  - สร้าง `apps/core/security_middleware.py`: `JsonPayloadLimitMiddleware` จำกัดขนาด body `<= 2 MB` (`HTTP 413`) เฉพาะ `/api/`, `/telegram/webhook/`, `/line/webhook/` (ไม่กระทบไฟล์แนบ `multipart/form-data`) และ `AdminLoginRateLimitMiddleware` คุม `POST /admin/login/`
+  - สร้าง `apps/accounts/rate_limit.py` (`@rate_limit`, `reset_all_rate_limits`) คุมความถี่ SSO (`/api/v1/auth/login-challenge`, `/api/auth/sso/authorize-url/`, `/auth/sso/login/`, `/auth/start/`, `/auth/sso/callback/`), ทดสอบส่งข้อความ/เมล (`email_test`, `line_webhook.test_message`, `telegram_test_message`, `ciam_test_connection`, `ciam_sync_now`), และ Export (`claim_export`, `system_blueprint_export_api`) โดยคง 3-tuple signature ของ `verify_bot_defense` เดิมไว้ครบ
+  - จำกัด Pagination ใน `apps/core/pagination.py` (`MAX_PAGE_SIZE = 100`, แปลง `?page_size=all` เป็น `100`) + `templates/components/table_pagination.html`, จำกัด `line_contacts.py` `<= 100`, และเพิ่ม optional `?limit=`/`?offset=` ใน `GET /api/v1/directory/accounts` (คงค่า default ส่งทั้งหมดเพื่อไม่ให้กระทบ CIAM 04:00 AM Reconciliation)
+- **4. เฟส 3 — Role `AUDITOR` (Read-Only), Break-Glass Audit/Alert, M2M Timestamp & Responsive Login (API5, หมวด C, 5.1, 5.2):**
+  - เพิ่ม Role `AUDITOR` (`"ผู้ตรวจสอบ"`) ใน `apps/accounts/roles.py` และสร้าง/apply migration `apps/accounts/migrations/0019_create_auditor_role.py`, เพิ่ม `can_view_audit_and_blueprint(user)` ให้เข้าดูแบบ Read-Only GET ได้เฉพาะ Blueprint, `system_overview`, `system_web_health`, และ `admin_operations` (ห้าม `POST` -> `403`, ซ่อนปุ่มแก้ไขใน `admin_operations.html`, แสดงการ์ด Read-Only ใน `dashboard.html`) และกันไม่ให้ `ciam_agent.py` auto-provision สิทธิ์ `AUDITOR`/`SUPER_ADMIN`
+  - ปรับ `system_settings` ให้บันทึก `TransactionLog` (`BG-01` / `toggle_break_glass`) และส่งแจ้งเตือน Telegram เมื่อสลับ Break-Glass จากหน้าเว็บเหมือน API, เพิ่มตรวจ `X-Request-Timestamp` (`<= 300s`) ใน `_verify_ciam_management_access` เมื่อส่ง header มา, และจัดลำดับ CSS บนมือถือ (`<= 720px`) ใน `static/css/app.css` (`app.css?v=20261214-01` ใน `templates/base.html`) ให้ปุ่ม SSO ย้ายมาอยู่ใต้ฟอร์มหลักโดยคงปุ่มเดียวและ JS เดิม
+- **5. เฟส 4 — API Inventory, Handshake `v2.18.0`, Security Tests & Docs-as-Code (API9):**
+  - อัปเกรด `CIAM_FRAMEWORK_VERSION = "2.18.0"` (`apps/core/ciam_agent.py`), อัปเดต `docs/blueprint/01-architecture.md` ถึง `05-decisions-and-gotchas.md` (รวม API Inventory `ACTIVE`/`DEPRECATED` ครบทุก Route, `AUDITOR` RBAC, ADR-07, Zero Secrets)
+  - เพิ่มชุดทดสอบ `apps/accounts/tests_owasp_v218.py` (10 tests ครอบคลุม API1–API10) โดยใช้ `secrets.token_hex(...)` สร้างค่าทดสอบชั่วคราวขณะรัน (ไม่มี secret-like literal ในซอร์สโค้ดเพื่อให้ผ่าน Gitleaks)
+- **6. แพตช์ความปลอดภัย CI Gatekeeper (Trivy & Gitleaks บน PR #18):**
+  - อัปเกรด `Django==5.2.17` เป็น `Django==5.2.20` ใน `requirements.txt` (และอัปเดตเอกสาร `docs/blueprint/01-architecture.md`) เพื่อปิดช่องโหว่ CVE-2026-132092 (Critical) และ CVE-2026-124827 (High) ในสาย 5.2
+  - แก้ค่าคงที่ทดสอบใน `apps/accounts/tests_owasp_v218.py` ให้สุ่มด้วย `secrets.token_hex(...)` ขณะรันและใช้ค่าเดียวกันใน config/request ที่ทดสอบ (ไม่เพิ่ม allowlist) พร้อม amend commit บน `Sec1` (`--force-with-lease`) ให้ประวัติ PR #18 สะอาดต่อการสแกน Gitleaks
+- **ผลการทดสอบและตรวจสอบหลังแก้ไขทั้งหมด (Windows / SQLite, `.venv\Scripts\python.exe`, Django `5.2.20`, commit และ push ขึ้น `origin/Sec1` แล้ว):**
+  - `.\.venv\Scripts\python.exe manage.py migrate`: apply `accounts.0019_create_auditor_role` สำเร็จ (`OK`)
+  - `.\.venv\Scripts\python.exe manage.py check`: ผ่าน (`0 issues`)
+  - `.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
+  - `.\.venv\Scripts\python.exe manage.py test apps.accounts.tests_owasp_v218 apps.core.tests_blueprint -v 2`: ผ่านครบ **13/13 tests** (`119.163s`)
+  - `.\.venv\Scripts\python.exe manage.py test apps.accounts apps.core -v 2`: ผ่านครบ **263/263 tests** (`453.399s`)
+  - `.\.venv\Scripts\python.exe manage.py test apps.claims -v 2` (รันก่อนปรับ Django 5.2.20 / สุ่มค่า test fixture): ผ่าน **282/287 tests** (`532.790s`) โดย 5 errors เป็นข้อจำกัดเดิมของ Windows/SQLite เท่านั้น (`PermissionError: [WinError 32]` Temp PDF cleanup 2 เคส และ `sqlite3.OperationalError: database table is locked` ใน ThreadPoolExecutor concurrency tests 3 เคส — ไม่มี regression ในโค้ดธุรกิจ)
+  - `git diff --check`: ผ่าน (ไม่มี conflict marker หรือ trailing whitespace)
+
 ## 11 ธันวาคม 2026 — ผู้ใช้อนุมัติ push ชุด LINE/SMTP/หน้าจอ
 
 - คำสั่งล่าสุด “push เลย ... ต้องไปปรับแก้ตรงไหนบ้าง บอกก่อนๆ” แจ้งก่อนทำแล้วว่าหลังmerge/deployต้องสำรอง/migrateฐานVPSเดิม รักษาSecretKey ตั้งSMTP/อีเมลผู้ใช้ในเว็บVPS เปิดตัวรันตามเวลา และLINEต้องเลือกWebhookให้ถูกenvironment อนุมัติเฉพาะส่งprocess-flow/PR ไม่merge/deploy/เปลี่ยนVPSเอง ข้อความห้ามpushด้านล่างเป็นประวัติก่อนคำอนุมัตินี้
@@ -129,10 +166,6 @@
 - สำรอง local PostgreSQL ไว้ output/line-20261203/before-line-20261203.dump นอก Git แล้ว apply accounts0016/claims0029/core0030 local แล้ว ข้อมูลคำขอเดิมไม่ถูกลบหรือแก้ยอด
 - ทดสอบ LINE จำลอง 26 ผ่าน ชุดรวม 466 ผ่าน (147.299 วินาที) ตรวจ Chromium 1440/390/320 สว่าง/มืด ไม่มีล้น เลือกช่องทางแล้วซ่อน/แสดงถูก ส่งทดสอบหนึ่ง POST ต่อคลิกแม้ page:loaded หลายรอบ มี CSRF และช่องลับเป็น password ตรวจภาพแล้ว ผลอยู่ output/petty-ui-check/line-*-20261203.* นอก Git
 - คู่มือตั้งค่าจริงและรายการเทสอยู่ LINE-SETUP.md รวมโควต้า push ฟรีและประกาศ LINE เปลี่ยน Reply API ตั้งแต่ 1 กุมภาพันธ์ 2570 ต้องตรวจ onboarding ของ OA เมื่อถึงวันดังกล่าว
-## ข้อกำหนดบังคับก่อนเริ่มงาน (Mandatory Pre-Work SOP)
-
-- **หลังอ่าน `HANDOFF.md` ทุกครั้ง ต้องรัน `git fetch origin` ก่อนลงมือทำงานทุกครั้ง** เพื่อตรวจสอบสถานะล่าสุดของ `origin/main` และ `origin/Sec1` และดึง/merge การเปลี่ยนแปลงจาก `origin/main` เข้า branch `Sec1` ก่อนเริ่มพัฒนาต่อ (หาก `origin/main` มี commit ใหม่)
-- **ข้อกำหนดการ Push:** ทำงานและ push เฉพาะ branch `Sec1` (`git push -u origin Sec1`) เท่านั้น ห้าม push เข้า `main` หรือ branch อื่นโดยตรง และตรวจ `git status` เสมอว่าไม่มี `.env`, รหัสผ่าน, ไฟล์ฐานข้อมูล หรือข้อมูลจริงปนเปื้อน
 
 ## 11 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.17.0 (Sec1)
 

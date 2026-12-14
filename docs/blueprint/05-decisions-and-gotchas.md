@@ -8,6 +8,12 @@
 - **ADR-04: Background Polling Isolation from Idle Timeout:** `IdleTimeoutMiddleware` enforces both `ciam_session_ttl_minutes` and `ciam_idle_timeout_minutes`, while excluding `/notifications/feed/`, `/settings/overview/health/`, and `/profile/telegram/check/` from resetting `last_activity_at`.
 - **ADR-05: In-App System Blueprint Without Extra Dependencies:** `apps/core/blueprint.py` reads the whitelisted `docs/blueprint/*.md` files and renders HTML + Mermaid blocks in pure Python without adding external Markdown libraries to `requirements.txt`.
 - **ADR-06: Zero-Trust Coordinated SSO Idle Logout & `prompt=login` Enforcement (`v2.17.0`):** On idle timeout, active SSO sessions revoke both Spoke and CIAM central sessions via `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout` before returning to `/login/?reason=idle_timeout`, and store `sso_force_reauth_reason=idle_timeout` in Django session (mirrored in `sessionStorage` on `/login/`) so any subsequent SSO click appends `&prompt=login&reason=idle_timeout` until login succeeds. Local or Break-Glass sessions fall back directly to Spoke `/login/?reason=idle_timeout`.
+- **ADR-07: OWASP API Security Top 10 (2023) & ThaiCERT Hardening (`v2.18.0`):**
+  - *Two-Profile SSRF Guard (`apps/core/url_safety.py`):* Always blocks Cloud Metadata/Link-Local (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `metadata.google.internal`) and embedded credentials (`user:pass@`) on all outbound URLs/hosts, while allowing internal corporate/Docker LAN hosts for `ciam_base_url` and `ad_gateway_url` (`allow_private=True`) and enforcing strict public HTTPS (`allow_private=False`) for `public_base_url` plus same-origin `jwks_uri` checks in `ciam_test_connection`. All outbound `requests` calls pass `allow_redirects=False`.
+  - *2 MB JSON/Webhook Cap vs. Multipart Uploads:* `JsonPayloadLimitMiddleware` caps `/api/`, `/telegram/webhook/`, and `/line/webhook/` at 2 MB (`HTTP 413`) without blocking claim attachment, slip, or Excel uploads.
+  - *`SAMEORIGIN` Preview Exception:* Default `X_FRAME_OPTIONS = "DENY"` is preserved globally while attachment, slip, reference, and email preview views keep `@xframe_options_sameorigin` / `SAMEORIGIN` so in-app modals remain functional.
+  - *Read-Only `AUDITOR` (`ผู้ตรวจสอบ`) Separation:* `can_view_audit_and_blueprint(user)` grants read-only GET access to System Blueprint, Overview, Web Health, and Operations/Audit Logs without passing `can_manage_users(user)` or any write/POST endpoint.
+  - *Scoped Rate Limits & Pagination Cap:* `apps/accounts/rate_limit.py` protects SSO, outbound test messages, exports, and `/admin/login/` (`AdminLoginRateLimitMiddleware`) without altering `verify_bot_defense`'s 3-tuple return signature. `apps/core/pagination.py` caps web table pages at `100` rows (mapping legacy `page_size=all` to `100`), while M2M directory API preserves full default output for CIAM 04:00 AM reconciliation with optional `?limit=`/`?offset=`.
 
 ## 2. Critical Implementation Gotchas
 
@@ -15,7 +21,7 @@
 - **No `<form>` Submit Inside `#idle-timeout-dialog`:** `templates/base.html` attaches a global `submit` listener that activates `#page-loading-overlay`. All buttons in `#idle-timeout-dialog` must be `type="button"` using `fetch()` or triggering the existing logout form intentionally.
 - **System Settings Generic Loop Exclusion:** Any new `ciam_*` field added to `SystemSettingsForm` must also be excluded from the generic loop in `templates/core/system_settings.html` so it does not render twice.
 - **Section E (In-App AI Copilot):** Intentionally omitted because PettyCash currently has no in-app AI chat feature.
-- **Push SOP:** Always read `HANDOFF.md`, run `git fetch origin`, work on `Sec1`, and never push directly to `main`.
+- **Push & Pre-Work SOP:** Before starting any task, always read `HANDOFF.md`, pull/sync the latest `origin/main` into `Sec1` (`git fetch origin` + merge/pull + `migrate` if needed), and explicitly notify the user of this completion before coding; always work on `Sec1` and never push directly to `main`.
 
 ## 3. Pre-Commit Verification Checklist
 

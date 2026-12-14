@@ -39,7 +39,7 @@ def record_contact(event, identity):
         config = get_system_settings()
         try:
             response = requests.get(f'{line.API_BASE}/profile/{identity}',
-                headers={'Authorization': f'Bearer {config.line_channel_access_token}'}, timeout=3)
+                headers={'Authorization': f'Bearer {config.line_channel_access_token}'}, timeout=3, allow_redirects=False)
             if response.status_code == 200:
                 name = response.json().get('displayName')
                 if isinstance(name, str):
@@ -68,8 +68,15 @@ def contacts_list(request):
     user_id = request.GET.get('user_id', '')
     if user_id and (not user_id.isdecimal() or len(user_id) > 15):
         return JsonResponse({'ok': False, 'message': 'บัญชีผู้ใช้ไม่ถูกต้อง'}, status=400)
+    raw_limit = (request.GET.get('limit') or '').strip()
+    if raw_limit:
+        if not raw_limit.isdecimal() or not (1 <= int(raw_limit) <= 100):
+            return JsonResponse({'ok': False, 'message': 'จำนวนที่ขอไม่ถูกต้อง (1-100)'}, status=400)
+        limit = int(raw_limit)
+    else:
+        limit = 100
     contacts = available_contacts(int(user_id) if user_id else None)
     return JsonResponse({'ok': True, 'contacts': [
         {'id': contact.pk, 'label': str(contact), 'line_user_id': contact.line_user_id}
-        for contact in contacts[:200]
+        for contact in contacts[:limit]
     ]})

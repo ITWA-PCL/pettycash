@@ -4,6 +4,7 @@ from django import forms
 from django.core.validators import validate_email
 
 from .models import SystemSettings
+from .url_safety import validate_outbound_host
 
 
 def recipient_addresses(value):
@@ -54,10 +55,10 @@ class EmailSettingsForm(forms.ModelForm):
         return self.cleaned_data.get('smtp_password') or self.saved_password
 
     def clean_smtp_host(self):
-        value = self.cleaned_data['smtp_host'].strip()
-        if value and (re.search(r'[\s/\\:@]', value) or value.startswith('.')):
-            raise forms.ValidationError('กรอกชื่อ Host หรือ IP เท่านั้น ไม่ต้องใส่ smtp:// หรือ Port')
-        return value
+        try:
+            return validate_outbound_host(self.cleaned_data['smtp_host'])
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from None
 
     def clean_email_digest_recipients(self):
         return ', '.join(recipient_addresses(self.cleaned_data['email_digest_recipients']))

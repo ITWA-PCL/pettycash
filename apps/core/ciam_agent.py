@@ -1,7 +1,7 @@
 """
 ciam_agent.py — Reverse Heartbeat & Command Worker for Pettycash (Mode C)
 Organization: Window Asia Public Company Limited
-Complies with Central IAM v2.17.0 Section C & Section D (Mode C Reverse Heartbeat & Outbound Sync)
+Complies with Central IAM v2.18.0 Section C, D & J (OWASP API Security Top 10 - 2023)
 """
 import logging
 import time
@@ -14,26 +14,27 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.accounts.password_policy import invalidate_user_sessions
-from apps.accounts.roles import REQUESTER, SUPER_ADMIN
+from apps.accounts.roles import AUDITOR, REQUESTER, SUPER_ADMIN
 from apps.core.audit import record_transaction_log
 from apps.core.system_settings import get_system_settings
 
 logger = logging.getLogger("ciam_spoke_agent")
 
-CIAM_FRAMEWORK_VERSION = "2.17.0"
+CIAM_FRAMEWORK_VERSION = "2.18.0"
 PROTECTED_ACCOUNTS = {"admin", "superadmin", "emergency_admin", "local_admin"}
 
 
 def _resolve_least_privilege_group(requested_role: str = "") -> Optional[Group]:
-    """Resolve provisioned user group following Least Privilege (never assign SUPER_ADMIN)."""
+    """Resolve provisioned user group following Least Privilege (never assign SUPER_ADMIN or AUDITOR)."""
     config = get_system_settings()
-    if requested_role and requested_role != SUPER_ADMIN:
+    forbidden_roles = {SUPER_ADMIN, AUDITOR}
+    if requested_role and requested_role not in forbidden_roles:
         grp = Group.objects.filter(name=requested_role).first()
         if grp is not None:
             return grp
 
     default_role = (config.ciam_auto_provision_group or "").strip()
-    if default_role and default_role != SUPER_ADMIN:
+    if default_role and default_role not in forbidden_roles:
         grp = Group.objects.filter(name=default_role).first()
         if grp is not None:
             return grp
@@ -250,7 +251,7 @@ def run_agent_cycle(is_full_sync: bool = False, previous_results: Optional[List]
         payload["accounts"] = fetch_local_accounts()
 
     try:
-        res = requests.post(endpoint, json=payload, headers=headers, timeout=15)
+        res = requests.post(endpoint, json=payload, headers=headers, timeout=15, allow_redirects=False)
         if res.status_code == 200:
             data = res.json()
             assigned_map = {

@@ -1,7 +1,9 @@
 import json
 import secrets
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
+
+from django.conf import settings
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout as auth_logout, update_session_auth_hash
@@ -21,9 +23,10 @@ from .forms import ForcedPasswordChangeForm, ProfileDetailsForm, ProfilePassword
 from .models import User
 from .return_target import consume_setup_target, consume_sso_target, safe_target
 from .password_policy import invalidate_user_sessions
-from .roles import SUPER_ADMIN
+from .roles import AUDITOR, SUPER_ADMIN
 from .ad_auth import ADGatewayError, verify_ad_credentials
 from .bot_defense import create_login_challenge, extract_client_ip, verify_bot_defense
+from .rate_limit import rate_limit
 from .ciam_sso import (
     SSO_FORCE_REAUTH_SESSION_KEY,
     build_ciam_idle_logout_url,
@@ -33,12 +36,17 @@ from .ciam_sso import (
 from apps.core.telegram import build_telegram_text, send_telegram_message, telegram_is_configured
 from apps.core.audit import log_event, record_transaction_log
 from apps.core.ciam_agent import CIAM_FRAMEWORK_VERSION, PROTECTED_ACCOUNTS, fetch_local_accounts, provision_ciam_user
+from apps.core.integrations import public_base_url
 from apps.core.pagination import paginate
 from apps.core.system_settings import get_system_settings
 
 
 def can_manage_users(user):
     return user.is_superuser or user.has_role(SUPER_ADMIN)
+
+
+def can_view_audit_and_blueprint(user):
+    return can_manage_users(user) or user.has_role(AUDITOR)
 
 
 manage_users_required = user_passes_test(can_manage_users)
@@ -58,6 +66,7 @@ def is_last_active_admin(user):
     ).exclude(pk=user.pk).exists()
 
 
+@rate_limit("login_challenge", limit=30, window=60, methods=("GET",))
 def login_challenge_view(request):
     """GET /api/v1/auth/login-challenge : Clock-Skew-Proof HMAC Login Challenge (v2.16.0 Section F.4)."""
     if request.method != "GET":
@@ -158,6 +167,7 @@ def login_view(request):
                 response["Retry-After"] = str(meta["retry_after"])
             if meta.get("challenge_expired"):
                 response["X-Challenge-Expired"] = "1"
+            response["Cache-Control"] = "no-store"
             return response
 
         username = request.POST.get("username", "").strip()
@@ -217,7 +227,7 @@ def login_view(request):
                 return redirect(next_url)
             return redirect("dashboard")
 
-    return render(
+    response = render(
         request,
         "registration/login.html",
         {
@@ -231,6 +241,8 @@ def login_view(request):
             "login_challenge": create_login_challenge()["challenge_token"],
         },
     )
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @login_required
@@ -289,14 +301,40 @@ def sso_config_view(request):
     })
 
 
+def _is_allowed_sso_redirect_uri(request, redirect_uri: str) -> bool:
+    if not redirect_uri or any(ch in redirect_uri for ch in ("\r", "\n", "\x00")):
+        return False
+    try:
+        parsed = urlsplit(redirect_uri)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        return False
+    allowed_hosts = {request.get_host().split(":")[0].lower(), "pettycash.windowasia.com"}
+    for host in getattr(settings, "ALLOWED_HOSTS", []):
+        if host and host != "*":
+            allowed_hosts.add(str(host).split(":")[0].lower())
+    pub = public_base_url()
+    if pub:
+        pub_host = urlsplit(pub).hostname
+        if pub_host:
+            allowed_hosts.add(pub_host.lower())
+    return parsed.hostname.lower() in allowed_hosts
+
+
+@rate_limit("sso_authorize_url", limit=30, window=60, methods=("POST",))
 def sso_authorize_url_view(request):
     """POST /api/auth/sso/authorize-url (Section B.2)"""
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
     config = get_system_settings()
     if not config.ciam_sso_enabled or config.ciam_break_glass_active:
-        return JsonResponse(
+        response = JsonResponse(
             {"detail": "Single Sign-On is currently disabled on this application."},
             status=503,
         )
+        response["Cache-Control"] = "no-store"
+        return response
 
     redirect_uri = request.POST.get("redirect_uri")
     body = None
@@ -309,7 +347,14 @@ def sso_authorize_url_view(request):
                     redirect_uri = body.get("redirect_uri")
         except (ValueError, TypeError):
             body = None
-    redirect_uri = redirect_uri or request.build_absolute_uri(reverse("sso_callback"))
+    if redirect_uri:
+        if not isinstance(redirect_uri, str) or not _is_allowed_sso_redirect_uri(request, redirect_uri.strip()):
+            response = JsonResponse({"detail": "Invalid redirect_uri"}, status=400)
+            response["Cache-Control"] = "no-store"
+            return response
+        redirect_uri = redirect_uri.strip()
+    else:
+        redirect_uri = request.build_absolute_uri(reverse("sso_callback"))
     force_reauth, clean_reason = _extract_reauth_flags(request, body=body)
     auth_url, verifier, state = build_sso_authorize_url(
         request,
@@ -317,13 +362,16 @@ def sso_authorize_url_view(request):
         force_reauth=force_reauth,
         reason=clean_reason,
     )
-    return JsonResponse({
+    response = JsonResponse({
         "authorize_url": auth_url,
         "code_verifier": verifier,
         "state": state,
     })
+    response["Cache-Control"] = "no-store"
+    return response
 
 
+@rate_limit("sso_login", limit=30, window=60, methods=("GET", "POST"))
 def sso_login_redirect(request):
     """Browser initiation for SSO login."""
     redirect_uri = request.build_absolute_uri(reverse("sso_callback"))
@@ -337,6 +385,7 @@ def sso_login_redirect(request):
     return redirect(auth_url)
 
 
+@rate_limit("sso_start", limit=30, window=60, methods=("GET", "POST"))
 def sso_start_view(request):
     """RFC 9700 Seamless SSO Initiation Bounce Endpoint (Section B.3)."""
     redirect_uri = request.build_absolute_uri(reverse("sso_callback"))
@@ -350,6 +399,7 @@ def sso_start_view(request):
     return redirect(auth_url)
 
 
+@rate_limit("sso_callback", limit=30, window=60, methods=("GET", "POST"))
 def sso_callback_view(request):
     """GET/POST /auth/sso/callback (Section B.3)"""
     code = request.GET.get("code") or request.POST.get("code")
@@ -365,16 +415,22 @@ def sso_callback_view(request):
     if error:
         messages.error(request, error)
         if target:
-            from urllib.parse import urlencode
             return redirect(reverse('login') + '?' + urlencode({'next': target}))
         return redirect("login")
 
     return redirect(target or 'dashboard')
 
 
-@user_passes_test(can_manage_users)
 def sso_break_glass_toggle(request):
     """POST /api/auth/sso/break-glass-toggle (Section B.4)"""
+    if not request.user.is_authenticated:
+        res = JsonResponse({"status": "error", "detail": "Authentication required"}, status=401)
+        res["Cache-Control"] = "no-store"
+        return res
+    if not can_manage_users(request.user):
+        res = JsonResponse({"status": "error", "detail": "Admin only"}, status=403)
+        res["Cache-Control"] = "no-store"
+        return res
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
 
@@ -717,6 +773,7 @@ def user_delete(request, user_id):
 
 
 @manage_users_required
+@rate_limit("telegram_test", limit=10, window=60, methods=("POST",), per_user=True)
 def telegram_test_message(request):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
@@ -764,20 +821,42 @@ def _verify_ciam_management_access(request):
     expected_key = config.ciam_m2m_key or config.ciam_client_secret or ""
     provided_key = request.headers.get("X-Management-API-Key") or request.META.get("HTTP_X_MANAGEMENT_API_KEY", "")
     if not expected_key or not secrets.compare_digest(provided_key, expected_key):
-        return JsonResponse(
+        res = JsonResponse(
             {"status": "FAILED", "error": "Unauthorized: Invalid or missing X-Management-API-Key"},
             status=401,
         )
+        res["Cache-Control"] = "no-store"
+        return res
+
+    raw_ts = (
+        request.headers.get("X-Request-Timestamp")
+        or request.META.get("HTTP_X_REQUEST_TIMESTAMP")
+        or ""
+    ).strip()
+    if raw_ts:
+        try:
+            req_ts = float(raw_ts)
+        except ValueError:
+            req_ts = None
+        if req_ts is None or abs(time.time() - req_ts) > 300:
+            res = JsonResponse(
+                {"status": "FAILED", "error": "invalid_or_expired_timestamp"},
+                status=401,
+            )
+            res["Cache-Control"] = "no-store"
+            return res
 
     client_ip = _extract_ciam_origin_ip(request)
     whitelist = set(CIAM_ALLOWED_MANAGEMENT_IPS)
     if config.ad_origin_ip:
         whitelist.add(str(config.ad_origin_ip).strip())
     if client_ip not in whitelist:
-        return JsonResponse(
+        res = JsonResponse(
             {"status": "FAILED", "detail": f"IP {client_ip} not allowed"},
             status=403,
         )
+        res["Cache-Control"] = "no-store"
+        return res
     return None
 
 
@@ -829,7 +908,7 @@ def ciam_directory_accounts_api(request):
         total_accounts = len(accounts)
         active_accounts = sum(1 for a in accounts if a.get("is_active"))
         inactive_accounts = total_accounts - active_accounts
-        response = JsonResponse({
+        payload_data = {
             "status": "success",
             "application_name": "Petty Cash",
             "framework_version": CIAM_FRAMEWORK_VERSION,
@@ -837,9 +916,25 @@ def ciam_directory_accounts_api(request):
             "total_accounts": total_accounts,
             "active_accounts": active_accounts,
             "inactive_accounts": inactive_accounts,
-            "accounts": accounts,
-        })
+        }
+        raw_limit = (request.GET.get("limit") or "").strip()
+        raw_offset = (request.GET.get("offset") or "").strip()
+        if raw_limit or raw_offset:
+            try:
+                offset = max(0, int(raw_offset)) if raw_offset else 0
+                limit = max(1, min(500, int(raw_limit))) if raw_limit else 500
+            except ValueError:
+                err_res = JsonResponse({"status": "FAILED", "error": "invalid_pagination", "detail": "limit and offset must be integers"}, status=400)
+                err_res["Cache-Control"] = "no-store"
+                return err_res
+            accounts = accounts[offset:offset + limit]
+            payload_data["limit"] = limit
+            payload_data["offset"] = offset
+            payload_data["count"] = len(accounts)
+        payload_data["accounts"] = accounts
+        response = JsonResponse(payload_data)
         response["X-CIAM-Framework-Version"] = CIAM_FRAMEWORK_VERSION
+        response["Cache-Control"] = "no-store"
         return response
 
     if request.method == "POST":
@@ -897,6 +992,7 @@ def ciam_directory_accounts_api(request):
             status=201,
         )
         response["X-CIAM-Framework-Version"] = CIAM_FRAMEWORK_VERSION
+        response["Cache-Control"] = "no-store"
         return response
 
     return HttpResponseNotAllowed(["GET", "POST"])
@@ -982,4 +1078,5 @@ def ciam_directory_account_status_api(request, username: str):
         "updated_at": timezone.now().isoformat(),
     })
     response["X-CIAM-Framework-Version"] = CIAM_FRAMEWORK_VERSION
+    response["Cache-Control"] = "no-store"
     return response

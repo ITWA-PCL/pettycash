@@ -1,7 +1,7 @@
 # AGENTS.md — Petty Cash Engineering & Docs-as-Code Rules
 
 ## 1. Session Startup Protocol (บังคับทุกครั้ง)
-1. อ่าน `HANDOFF.md` และรัน `git fetch origin` ทันทีเพื่อตรวจสอบและซิงก์ `origin/main` เข้า branch `Sec1` ก่อนเริ่มพัฒนา
+1. ทุกครั้งก่อนเริ่มงาน ต้อง (ก) อ่าน `HANDOFF.md`, (ข) ดึงและซิงก์โค้ดล่าสุดจาก `origin/main` เข้า branch `Sec1` (`git fetch origin` และ `git merge --ff-only origin/main` / `git pull origin main` พร้อมรัน `manage.py migrate` หากมี migration ใหม่), และ (ค) **แจ้งยืนยันให้ผู้ใช้ทราบว่าได้อ่าน `HANDOFF.md` และ Pull จาก `main` เรียบร้อยแล้วก่อนเริ่มลงมือพัฒนาทุกครั้ง**
 2. ก่อนตอบคำถามหรือแก้ไขโค้ด ต้องอ่านไฟล์ที่เกี่ยวข้องใน `docs/blueprint/*.md` เพื่อทำความเข้าใจสถาปัตยกรรมและข้อจำกัดเดิม
 
 ## 2. Post-Modification Rule (No Doc, No Done)

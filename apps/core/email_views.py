@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
+from apps.accounts.rate_limit import rate_limit
 from apps.accounts.views import can_manage_users
 from apps.accounts.models import User
 from .audit import log_event
@@ -73,6 +74,7 @@ def email_preview(request):
 
 @login_required
 @require_http_methods(['POST'])
+@rate_limit('email_test', limit=10, window=60, methods=('POST',), per_user=True)
 def email_test(request):
     if not can_manage_users(request.user):
         return HttpResponseForbidden('ไม่มีสิทธิ์ทดสอบอีเมล')

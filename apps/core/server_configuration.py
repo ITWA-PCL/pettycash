@@ -12,7 +12,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import redirect, render
 
-from .audit import log_event
+from .audit import log_event, record_transaction_log
 from .integrations import public_base_url, telegram_token, telegram_secret, telegram_group
 from .system_settings import get_system_settings
 
@@ -151,6 +151,15 @@ def server_configuration(request):
         response = HttpResponse(environment_text(profile, configuration), content_type='text/plain; charset=utf-8')
         response['Content-Disposition'] = 'attachment; filename="production.env"'
         log_event(request.user, 'EXPORT_SERVER_CONFIGURATION', 'Server configuration', 'ดาวน์โหลดชุดค่าเซิร์ฟเวอร์')
+        record_transaction_log(
+            category="system_setting",
+            action="export_server_configuration",
+            status="warning",
+            message=f"ผู้ดูแล '{request.user.username}' ดาวน์โหลดชุดค่าเซิร์ฟเวอร์ (production.env)",
+            details={"target": "production.env"},
+            triggered_by=f"user:{request.user.username}",
+            request=request,
+        )
     else:
         form = ServerConfigurationForm(request.POST if request.method == 'POST' else None, configuration=configuration)
         if request.method == 'POST' and form.is_valid():
