@@ -18,6 +18,8 @@
 
 ## 2. Critical Implementation Gotchas
 
+- **Notification headings (16 December 2026):** Shared presentation helpers in `notification_formatting.py` bold known field labels only. Escape Telegram HTML values; LINE uses native `contents` spans (plain `text` fallback), never HTML/Markdown. Preserve original values, line breaks and approval actions. Long structured LINE messages use Flex chunks with buttons only on the final card. Formatting applies to newly generated messages; existing delivered messages are not edited.
+
 - **`verify_bot_defense(request)` Return Contract:** Existing tests (`apps/accounts/tests_return_target.py`) patch `verify_bot_defense` with `return_value=(True, '', 200)`. Always preserve the 3-tuple `(bool, str, int)` signature and pass extra info via `request._bot_defense_meta`.
 - **No `<form>` Submit Inside `#idle-timeout-dialog`:** `templates/base.html` attaches a global `submit` listener that activates `#page-loading-overlay`. All buttons in `#idle-timeout-dialog` must be `type="button"` using `fetch()` or triggering the existing logout form intentionally.
 - **System Settings Generic Loop Exclusion:** Any new `ciam_*` field added to `SystemSettingsForm` must also be excluded from the generic loop in `templates/core/system_settings.html` so it does not render twice.

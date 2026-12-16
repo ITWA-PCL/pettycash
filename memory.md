@@ -1,5 +1,14 @@
 # บันทึกโครงการ: Petty Cash
 
+## 16 ธันวาคม 2026 — งานค้างในเครื่อง
+
+- อัปเดตล่าสุด: อีเมล VPS ใช้ได้ ผู้ใช้ตั้ง root Cron ทุก 5 นาทีเรียก `send_daily_pending_reminders --if-due` ผ่าน web container เดิมแล้ว cron active/heartbeat 15:05:04 ส่งสำเร็จ 5 ล้มเหลว 0 รอบถัดไป 17/12 08:00 ไม่เพิ่ม container หรือเปิด scheduler งานอื่น วิธีอยู่ deploy/README.md; รอพิสูจน์ส่งเช้าวันถัดไป ผู้ใช้อนุญาต push formatter/เอกสารวันนี้แล้ว ไม่ได้อนุญาต merge/deploy
+- ตรวจรวมรอบจัดส่ง 98 tests ผ่าน (formatting/Telegram/LINE/presentation/email), check/makemigrations/diff ผ่าน; commit `Make Telegram and LINE field headings bold; document VPS mail cron` บน process-flow และเปิด PR เข้า main ไม่ deploy อัตโนมัติจากการทำงานครั้งนี้
+
+- ผู้ใช้พักเรื่องส่งอีเมลตามเวลาบน VPS ขอปรับหัวข้อ Telegram และ LINE เป็นตัวหนาแทน ทำแล้วด้วย formatter กลาง ค่าและปุ่มคงเดิม ทดสอบที่เกี่ยวข้องผ่าน 71 เคส / system check ผ่าน
+- ตัวอย่าง offline จาก formatter จริง: `D:/Python/output/petty-ui-check/notification-bold-20261216.html` และภาพขนาด 1200/390 ไม่ได้ส่งข้อความจริง ยังไม่ commit/push/deploy
+- ซิงก์ main `83f74ad` (CIAM 2.19) เข้า `process-flow` ตาม workflow Flow เดิมแล้ว Local image Django 5.2.20 + accounts.0019 มี backup DB ก่อน migrate; เปลี่ยนเฉพาะ web ไม่แตะ scheduler/VPS
+
 ## ข้อกำหนดบังคับก่อนเริ่มงาน (Mandatory Pre-Work SOP)
 
 - **ทุกครั้งก่อนเริ่มงาน:** ต้อง (1) อ่าน `HANDOFF.md`, (2) ดึงและซิงก์โค้ดล่าสุดจาก `origin/main` เข้า branch `Sec1` (`git fetch origin` และ `git merge --ff-only origin/main` / `git pull origin main` พร้อมรัน `manage.py migrate` หากมี migration ใหม่), และ (3) **แจ้งยืนยันให้ผู้ใช้ทราบทุกครั้งก่อนเริ่มพัฒนา** (และ push เฉพาะ `Sec1` เท่านั้น)

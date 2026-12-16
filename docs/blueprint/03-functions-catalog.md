@@ -1,5 +1,11 @@
 # 03 — Functions & Endpoints Catalog (Petty Cash)
 
+## Notification heading presentation (`apps/core/notification_formatting.py`)
+
+- `heading_parts()` identifies approved field labels while preserving original text, newlines, values and URLs.
+- `telegram_body_html()` escapes all message text and wraps only identified headings in `<b>`; shared by direct and group notifications through `build_telegram_text()`.
+- `line_body_component()` creates native LINE Flex text spans with bold headings and regular values. `message_chunks()` supports long structured notifications, with actions on the final card only. Compact approval/result contents and workflow remain unchanged.
+
 ## 1. Authentication, SSO & Security Endpoints (`apps/accounts`)
 
 | Endpoint / Symbol | Module | Purpose & Business Rule |

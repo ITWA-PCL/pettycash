@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from .integrations import public_base_url
 from .system_settings import get_system_settings
+from .notification_formatting import heading_parts, line_body_component, message_chunks
 
 logger = logging.getLogger(__name__)
 USER_ID = re.compile(r'^U[0-9a-f]{32}$')
@@ -55,7 +56,7 @@ def flex_message(title, text, actions, *, stamp=None):
         contents.append({'type': 'text', 'text': stamp, 'size': 'sm', 'color': '#253650', 'wrap': True})
     if title:
         contents.append({'type': 'text', 'text': title[:150], 'weight': 'bold', 'size': 'lg', 'wrap': True})
-    contents.append({'type': 'text', 'text': text or '-', 'wrap': True, 'size': 'sm', 'color': '#253650'})
+    contents.append(line_body_component(text))
     bubble = {'type': 'bubble', 'body': {'type': 'box', 'layout': 'vertical', 'spacing': 'md', 'contents': contents}}
     if buttons:
         bubble['footer'] = {'type': 'box', 'layout': 'vertical', 'spacing': 'sm', 'contents': buttons}
@@ -110,7 +111,13 @@ def notification_messages(title, message, actions, icon='🔔', *, compact=False
         if compact:
             return [flex_message(title, message, actions, stamp=stamp)]
         return [flex_message(icon + ' ' + title, body, actions)]
-    # Keep all request lines and totals; never silently cut an approval summary.
+    # Structured long messages keep bold headings across cards, with actions only last.
+    if any(bold for _, bold in heading_parts(message)):
+        chunks = message_chunks(message)
+        return [flex_message(f'{icon} {title} ({index}/{len(chunks)})', chunk,
+                    actions if index == len(chunks) else [], stamp=stamp if index == 1 else None)
+                for index, chunk in enumerate(chunks, 1)]
+    # Keep all request lines and totals; never silently cut an unstructured summary.
     texts = [body[i:i + 4000] for i in range(0, len(body), 4000)]
     return [{'type': 'text', 'text': text} for text in texts] + [flex_message(icon + ' ' + title, 'เลือกดำเนินการกับคำขอนี้', actions)]
 
