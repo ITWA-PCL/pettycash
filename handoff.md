@@ -1,5 +1,19 @@
 # บันทึกส่งต่องาน: Petty Cash
 
+## 16 ธันวาคม 2026 — หัวข้อข้อความ Telegram / LINE ตัวหนา และ Cron อีเมล VPS
+
+- อัปเดตช่วงบ่าย: ผู้ใช้กลับมาทำอีเมล VPS รัน `send_daily_pending_reminders --if-due` ได้ SUCCESS แล้วเพิ่ม root Cron ทุก 5 นาทีเรียกเฉพาะคำสั่งนี้ใน web container เดิม (รายละเอียด deploy/README.md); cron active และภาพเว็บแสดงตรวจล่าสุด 15:05:04 ส่งสำเร็จ 5 ไม่สำเร็จ 0 รอบถัดไป 17/12 08:00 ยังไม่ได้ยืนยันการส่งเช้าวันถัดไป ไม่เพิ่ม container/ไม่เปิดงาน auto-confirm หรือ cleanup
+- ผู้ใช้อนุญาต push งานวันนี้แล้ว รวม formatter และเอกสาร Cron; ไม่ merge/deploy แทนผู้ใช้
+
+- พักเรื่องตัวรันอีเมลรายวันบน VPS ตามผู้ใช้ ยังไม่ได้แก้ VPS หรือเปิดบริการส่งตามเวลา
+- ซิงก์ `origin/main` ถึง `83f74ad` บน `process-flow` ตาม workflow งาน Flow เดิม รักษางาน CIAM 2.19 จากหัวหน้าไว้ครบ
+- เพิ่ม `notification_formatting.py`: ชื่อช่อง เช่น เลขที่ ผู้ขอ วัตถุประสงค์ ยอดและสถานะเป็นตัวหนา ข้อมูลหลังหัวข้อคงตัวปกติ Telegram ใช้ HTML ที่ escape ข้อมูล ส่วน LINE ใช้ native spans; ข้อความยาวแบบมีหัวข้อแบ่ง Flex cards และเก็บปุ่มไว้ท้ายสุด
+- ไม่เปลี่ยนสายอนุมัติ เนื้อหาข้อมูล หรือการทำงานของปุ่ม มีผลกับข้อความส่งใหม่ ไม่แก้ข้อความเก่า
+- ทดสอบข้อความ/Telegram/LINE/presentation ผ่าน 71 เคส และ Django system check ผ่าน ตัวอย่างจากโค้ดจริงอยู่ `D:/Python/output/petty-ui-check/notification-bold-20261216.html` พร้อมภาพ desktop/mobile ไม่ได้ส่งข้อความจริง
+- Local อัปเดต image ตาม main เป็น Django 5.2.20 สำรอง PostgreSQL ก่อน migrate ที่ `D:/Python/output/sync-main-20261216/before-notification-format-1797403022061.dump` แล้วใช้ accounts.0019; recreate เฉพาะ web ไม่เปลี่ยนตัวรันงานรายวัน
+- ตรวจรอบก่อน push: `python manage.py test apps.core.tests_notification_formatting apps.core.tests_telegram apps.claims.tests_line apps.claims.tests_presentation apps.core.tests_email --noinput` ผ่าน 98 tests (43.299 วินาที, ฐานทดสอบ/จำลองส่ง), `manage.py check` ผ่าน, `makemigrations --check --dry-run` ไม่มีเปลี่ยนแปลง, `git diff --check` ผ่าน; preview desktop/mobile ไม่มีล้นจอ
+- จัดส่งผ่าน commit `Make Telegram and LINE field headings bold; document VPS mail cron` บน process-flow และ PR เข้า main ตามคำสั่งผู้ใช้ ไม่ merge/deploy เอง (ยืนยันผล push ในบทสนทนา)
+
 ## ข้อกำหนดบังคับก่อนเริ่มงาน (Mandatory Pre-Work SOP)
 
 - **ทุกครั้งก่อนเริ่มงาน (Mandatory Pre-Work SOP):** ต้อง (1) อ่าน `HANDOFF.md`, (2) ดึงและซิงก์โค้ดล่าสุดจาก `origin/main` เข้า branch `Sec1` (`git fetch origin` และ `git merge --ff-only origin/main` / `git pull origin main` พร้อมรัน `manage.py migrate` หากมี migration ใหม่), และ (3) **แจ้งยืนยันสถานะให้ผู้ใช้ทราบทุกครั้งว่าได้อ่าน `HANDOFF.md` และ Pull จาก `main` เรียบร้อยแล้วก่อนเริ่มลงมือพัฒนา**

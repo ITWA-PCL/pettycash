@@ -6,6 +6,7 @@ from django.conf import settings
 from django.utils import timezone
 from .system_settings import get_system_settings
 from .integrations import public_base_url, telegram_token, telegram_group
+from .notification_formatting import telegram_body_html
 
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ def telegram_is_configured() -> bool:
 def build_telegram_text(title: str, message: str, link: str = "", icon: str = "🔔") -> str:
     sent_at = timezone.localtime()
     date_time = f"วันที่ {sent_at:%d/%m/%Y} เวลา {sent_at:%H:%M} น."
-    text = f"<b>WA Petty Cash</b>\n{date_time}\n\n{icon} <b>{escape(title)}</b>\n{escape(message)}".strip()
+    text = f"<b>WA Petty Cash</b>\n{date_time}\n\n{icon} <b>{escape(title)}</b>\n{telegram_body_html(message)}".strip()
     base_url = public_base_url()
     if link and base_url.startswith("https://"):
         # Absolute links from a previous host are rewritten onto the current site too.

@@ -1,5 +1,19 @@
 # Pettycash deployment draft — not activated
 
+## อีเมลรายวันบน VPS — ตั้ง Cron แล้ว 16 ธันวาคม 2026
+
+ผู้ดูแลตั้ง root crontab บน VPS ให้เรียกเฉพาะอีเมลทุก 5 นาที โดยใช้ web container เดิม:
+
+```cron
+*/5 * * * * /usr/bin/docker exec pettycash-web-1 python manage.py send_daily_pending_reminders --if-due >> /var/log/pettycash-mail-cron.log 2>&1
+```
+
+- เวลาและผู้รับใช้ค่าที่บันทึกในเว็บ; คำนวณตาม Asia/Bangkok และข้ามผู้รับที่ส่งสำเร็จในวันนั้น
+- ไม่เปิด `PC_SCHEDULERS_ENABLED` หรือ Compose profile `schedulers` เพิ่มสำหรับวิธีนี้ ไม่เรียก auto-confirm receipts หรือ log cleanup และไม่ส่งรายวันทาง Telegram/LINE
+- วันที่ 16/12 ผู้ดูแลยืนยัน cron active และภาพหน้าเว็บแสดงตรวจล่าสุด 15:05:04 ส่งสำเร็จ 5 ไม่สำเร็จ 0 รอบถัดไป 17/12/2026 08:00; ยังต้องยืนยันการส่งตามเวลาของวันถัดไป
+- Cron อยู่บน host ไม่ได้ถูกติดตั้งจาก Git/deploy script นี้; หลัง deploy ตรวจว่าชื่อ `pettycash-web-1` ยังตรงและ heartbeat ในเว็บอัปเดต ตรวจ `crontab -l`, `systemctl is-active cron`, `tail -n 20 /var/log/pettycash-mail-cron.log` ได้โดยไม่เปิดเผย SMTP credentials
+- คง cron อื่นของ VPS ไว้ หากเปลี่ยนวิธีรันในอนาคตต้องจัดการไม่ให้มีตัวเรียกซ้ำ และจัดหมุนเวียนไฟล์ log ตามมาตรฐาน VPS
+
 Baseline: PR #1 at ecb7c033399ff7814df0ddafd4c35064131100de (checked 2026-11-03).
 Keep changes in a separate deployment branch/PR. Do not modify Dev's
 docker-compose.yml, business Flow, or development instructions.
