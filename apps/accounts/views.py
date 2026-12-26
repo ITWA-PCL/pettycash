@@ -228,6 +228,18 @@ def login_view(request):
             if next_url and url_has_allowed_host_and_scheme(next_url, {request.get_host()}):
                 return redirect(next_url)
             return redirect("dashboard")
+        else:
+            record_transaction_log(
+                category="authentication",
+                action="login_failed",
+                status="failed",
+                message=f"เข้าสู่ระบบไม่สำเร็จ ({login_mode.upper()}): {username or '(empty)'}",
+                details={"username": username, "mode": login_mode, "error": error or ""},
+                triggered_by=f"user:{username or 'anonymous'}",
+                request=request,
+                actor_username=username or "anonymous",
+                target_username=username,
+            )
 
     response = render(
         request,
@@ -542,6 +554,23 @@ def logout_view(request):
     reason = (request.POST.get("reason") or request.GET.get("reason") or "").strip()
     next_raw = request.POST.get("next") or request.GET.get("next") or ""
 
+    if was_authenticated and reason != "idle_timeout":
+        record_transaction_log(
+            category="ciam_sso" if is_sso else "authentication",
+            action="logout",
+            status="info",
+            message=f"ออกจากระบบ: {username}",
+            details={
+                "username": username,
+                "auth_provider": "sso" if is_sso else "local",
+                "launch_origin": launch_origin,
+            },
+            triggered_by=f"user:{username}",
+            request=request,
+            actor_username=username,
+            target_username=username,
+        )
+
     auth_logout(request)
 
     if reason == "idle_timeout":
@@ -697,6 +726,21 @@ def user_create(request):
     if request.method == "POST" and form.is_valid():
         managed_user = form.save()
         log_event(request.user, "CREATE_USER", managed_user.username)
+        record_transaction_log(
+            category="identity",
+            action="create_user",
+            status="info",
+            message=f"สร้างบัญชีผู้ใช้ '{managed_user.username}'",
+            details={
+                "username": managed_user.username,
+                "roles": managed_user.role_names,
+                "is_ad_auth": managed_user.is_ad_auth,
+            },
+            triggered_by=f"user:{request.user.username}",
+            request=request,
+            actor_username=request.user.username,
+            target_username=managed_user.username,
+        )
         if managed_user.notification_channel == 'LINE' and managed_user.line_user_id:
             log_event(request.user, 'LINK_LINE_ACCOUNT', managed_user.username, 'ผู้ดูแลเลือกผูกบัญชี LINE')
         messages.success(request, "สร้างผู้ใช้เรียบร้อยแล้ว")
@@ -708,9 +752,11 @@ def user_create(request):
 def user_edit(request, user_id):
     managed_user = get_object_or_404(User, pk=user_id)
     previous_line = (managed_user.notification_channel, managed_user.line_user_id)
+    previous_roles = sorted(managed_user.groups.values_list("name", flat=True))
     form = UserManagementForm(request.POST or None, instance=managed_user)
     if request.method == "POST" and form.is_valid():
         managed_user = form.save()
+        new_roles = sorted(managed_user.groups.values_list("name", flat=True))
         if getattr(form, "password_was_reset", False):
             exclude_key = None
             if managed_user.pk == request.user.pk:
@@ -738,6 +784,34 @@ def user_edit(request, user_id):
                 request=request,
             )
         log_event(request.user, "UPDATE_USER", managed_user.username)
+        if new_roles != previous_roles:
+            record_transaction_log(
+                category="identity",
+                action="update_user_roles",
+                status="warning",
+                message=f"เปลี่ยนแปลงบทบาทผู้ใช้ '{managed_user.username}'",
+                details={
+                    "username": managed_user.username,
+                    "previous_roles": previous_roles,
+                    "new_roles": new_roles,
+                },
+                triggered_by=f"user:{request.user.username}",
+                request=request,
+                actor_username=request.user.username,
+                target_username=managed_user.username,
+            )
+        else:
+            record_transaction_log(
+                category="identity",
+                action="update_user",
+                status="info",
+                message=f"แก้ไขข้อมูลบัญชีผู้ใช้ '{managed_user.username}'",
+                details={"username": managed_user.username, "roles": new_roles},
+                triggered_by=f"user:{request.user.username}",
+                request=request,
+                actor_username=request.user.username,
+                target_username=managed_user.username,
+            )
         if managed_user.notification_channel == 'LINE' and managed_user.line_user_id and previous_line != (managed_user.notification_channel, managed_user.line_user_id):
             log_event(request.user, 'LINK_LINE_ACCOUNT', managed_user.username, 'ผู้ดูแลเลือกผูกบัญชี LINE')
         messages.success(request, "บันทึกข้อมูลผู้ใช้เรียบร้อยแล้ว")
@@ -758,6 +832,17 @@ def user_toggle_active(request, user_id):
         managed_user.is_active = not managed_user.is_active
         managed_user.save(update_fields=["is_active"])
         log_event(request.user, "ENABLE_USER" if managed_user.is_active else "DISABLE_USER", managed_user.username)
+        record_transaction_log(
+            category="identity",
+            action="enable_user" if managed_user.is_active else "disable_user",
+            status="info" if managed_user.is_active else "warning",
+            message=f"{'เปิด' if managed_user.is_active else 'ปิด'}ใช้งานบัญชีผู้ใช้ '{managed_user.username}'",
+            details={"username": managed_user.username, "is_active": managed_user.is_active},
+            triggered_by=f"user:{request.user.username}",
+            request=request,
+            actor_username=request.user.username,
+            target_username=managed_user.username,
+        )
         messages.success(request, f"{'เปิด' if managed_user.is_active else 'ปิด'}ใช้งานผู้ใช้ {managed_user.username} เรียบร้อยแล้ว")
     return redirect("user_list")
 
@@ -781,6 +866,17 @@ def user_delete(request, user_id):
         messages.error(request, "ลบผู้ใช้นี้ไม่ได้ เพราะมีคำขอหรือประวัติการดำเนินการอยู่แล้ว กรุณาปิดใช้งานแทน")
     else:
         log_event(request.user, "DELETE_USER", target)
+        record_transaction_log(
+            category="identity",
+            action="delete_user",
+            status="warning",
+            message=f"ลบบัญชีผู้ใช้ '{target}'",
+            details={"username": target},
+            triggered_by=f"user:{request.user.username}",
+            request=request,
+            actor_username=request.user.username,
+            target_username=target,
+        )
         messages.success(request, f"ลบผู้ใช้ {managed_user.username} เรียบร้อยแล้ว")
     if request.headers.get("X-History-Replace") == "1":
         return JsonResponse({"redirect": reverse("user_list")})

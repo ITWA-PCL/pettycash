@@ -36,7 +36,7 @@ erDiagram
 
 - **`accounts_user` (`User`):** Custom `AbstractUser` with `auth_source` (`LOCAL`/`AD`), `is_ad_auth`, `ciam_sub` (unique), `password_changed_at`, `must_change_password`, `signature`, `telegram_user_id`, `theme_preference`, and approval hierarchy links (`supervisor`, `executive`, `accounting_manager`, `accountant`, `alternate_payer`).
 - **`core_systemsettings` (`SystemSettings`):** Singleton (`pk=1`) storing business rules, encrypted secrets (`SecretTextField`), AD/Telegram settings, and Central IAM fields (`ciam_session_ttl_minutes`, `ciam_idle_timeout_minutes`, `ciam_idle_warning_seconds`).
-- **`core_transactionlog` (`TransactionLog`):** ISO 27001 audit trail with mandatory `ip_address VARCHAR(50)` (`idx_trans_logs_ip`), `category`, `action`, `status`, `message`, `details`, `triggered_by`.
+- **`core_transactionlog` (`TransactionLog`):** ISO 27001 audit trail with mandatory `ip_address VARCHAR(50)` (`idx_trans_logs_ip`), `event_id` (Windows-aligned numeric code, `trans_log_event_id_idx`), `severity` (`trans_log_severity_idx`), `ciam_shipped_at` (`trans_log_shipped_idx`), `category`, `action`, `status`, `message`, `details`, `triggered_by`.
 - **`core_adminauditlog` (`AdminAuditLog`):** Admin-visible operational log rendered on `/settings/operations/`.
 
 ## 3. RBAC Permission Matrix
@@ -56,12 +56,13 @@ erDiagram
 | Channel | Method & Path | Auth | Framework Header |
 | :--- | :--- | :--- | :--- |
 | **A (Settings)** | `GET/PUT /api/settings/ciam-sso/`, `POST .../test-connection/` | `SUPER_ADMIN` session (`401`/`403` JSON) | `Cache-Control: no-store` |
-| **B (SSO)** | `GET /api/auth/sso/config/`, `POST /api/auth/sso/authorize-url/`, `/auth/sso/callback/`, `/auth/start/`, `POST /api/auth/sso/break-glass-toggle/` | Public (except Break-Glass = Admin) | `framework_version: 2.19.0` |
-| **C (M2M)** | `GET/POST /api/v1/directory/accounts`, `PATCH /api/v1/directory/accounts/<username>/status` (+ `/api/directory/...`) | `X-Management-API-Key` + `X-Request-Timestamp` + Origin IP | `X-CIAM-Framework-Version: 2.19.0` |
-| **D (Agent)** | `POST /api/settings/ciam-agent/sync-now/` -> `${ciam_base_url}/api/v1/agent/heartbeat` | `SUPER_ADMIN` -> `X-Spoke-API-Key` | `framework_version: 2.19.0` |
+| **B (SSO)** | `GET /api/auth/sso/config/`, `POST /api/auth/sso/authorize-url/`, `/auth/sso/callback/`, `/auth/start/`, `POST /api/auth/sso/break-glass-toggle/` | Public (except Break-Glass = Admin) | `framework_version: 2.20.0` |
+| **C (M2M)** | `GET/POST /api/v1/directory/accounts`, `PATCH /api/v1/directory/accounts/<username>/status` (+ `/api/directory/...`) | `X-Management-API-Key` + `X-Request-Timestamp` + Origin IP | `X-CIAM-Framework-Version: 2.20.0` |
+| **D (Agent)** | `POST /api/settings/ciam-agent/sync-now/` -> `${ciam_base_url}/api/v1/agent/heartbeat` (includes pending `logs[]`) | `SUPER_ADMIN` -> `X-Spoke-API-Key` | `framework_version: 2.20.0` |
 | **F (Bot)** | `GET /api/v1/auth/login-challenge` | Public (`no-store`, rate-limited) | - |
 | **H (Session)** | `POST /api/auth/session/keepalive/`, `POST /logout/?reason=idle_timeout` | Authenticated session | `X-Session-Expired` + `logout_redirect_url` |
-| **I (Blueprint)** | `GET /api/v1/system/blueprint`, `GET /api/v1/system/blueprint/export` | `SUPER_ADMIN` / `AUDITOR` (`403` otherwise) | `framework_version: 2.19.0` |
+| **I (Blueprint)** | `GET /api/v1/system/blueprint`, `GET /api/v1/system/blueprint/export` | `SUPER_ADMIN` / `AUDITOR` (`403` otherwise) | `framework_version: 2.20.0` |
+| **K (Log Ingest)** | Outbound `POST ${ciam_base_url}/api/v1/logs/ingest` (non-blocking, redacted, `external_event_id`) | `X-Spoke-App-Code` + `X-Management-API-Key` | `X-CIAM-Framework-Version: 2.20.0` |
 
 ## 5. Complete API & Route Inventory (OWASP API9:2023)
 
@@ -73,7 +74,7 @@ erDiagram
 | `POST` | `/api/auth/session/keepalive/` | Authenticated | Extend sliding idle timeout window | `ACTIVE` |
 | `GET` | `/auth/start/`, `/auth/sso/login/` | Public (rate-limited) | RFC 9700 SSO start & PKCE S256 redirect | `ACTIVE` |
 | `GET`, `POST` | `/auth/sso/callback/`, `/auth/callback/`, `/api/auth/sso/callback/` | Public (state + PKCE bound) | OIDC token exchange & RS256 JWKS verification | `ACTIVE` |
-| `GET` | `/api/auth/sso/config/` | Public | Public SSO state & `framework_version: 2.19.0` | `ACTIVE` |
+| `GET` | `/api/auth/sso/config/` | Public | Public SSO state & `framework_version: 2.20.0` | `ACTIVE` |
 | `POST` | `/api/auth/sso/authorize-url/` | Public (rate-limited) | PKCE authorize URL with host-validated `redirect_uri` | `ACTIVE` |
 | `POST` | `/api/auth/sso/break-glass-toggle/` | `SUPER_ADMIN` | Toggle Break-Glass mode + `BG-01` + Telegram alert | `ACTIVE` |
 | `GET`, `POST` | `/api/v1/directory/accounts`, `/api/directory/accounts` | M2M Key + Origin IP | Directory inventory (optional `limit`/`offset`) & provisioning | `ACTIVE` |

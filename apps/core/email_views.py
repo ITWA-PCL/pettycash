@@ -12,7 +12,7 @@ from django.views.decorators.http import require_http_methods
 from apps.accounts.rate_limit import rate_limit
 from apps.accounts.views import can_manage_users
 from apps.accounts.models import User
-from .audit import log_event
+from .audit import log_event, record_transaction_log
 from .email_digest import ERROR_MESSAGES, digest_context, next_schedule, render_digest, send_digest_email, smtp_ready
 from .email_forms import EmailSettingsForm
 from .models import EmailDigestRun
@@ -30,6 +30,16 @@ def email_settings(request):
     if request.method == 'POST' and form.is_valid():
         form.save()
         log_event(request.user, 'UPDATE_EMAIL_SETTINGS', 'SMTP', 'บันทึกการตั้งค่าอีเมล ไม่มีการส่งข้อความ')
+        record_transaction_log(
+            category="system_setting",
+            action="update_email_settings",
+            status="success",
+            message=f"ผู้ดูแล '{request.user.username}' แก้ไขการตั้งค่าอีเมล SMTP",
+            details={"changed_fields": list(form.changed_data)},
+            triggered_by=f"user:{request.user.username}",
+            request=request,
+            actor_username=request.user.username,
+        )
         messages.success(request, 'บันทึกการตั้งค่าอีเมลแล้ว')
         return redirect('email_settings')
     latest = EmailDigestRun.objects.first()

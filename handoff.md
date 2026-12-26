@@ -1,5 +1,33 @@
 # บันทึกส่งต่องาน: Petty Cash
 
+## 26 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.20.0 (หมวด K ข้อ 17) ครบทั้ง 3 เฟส (Sec1)
+
+- **1. ซิงก์ `origin/main` (PR #20) เข้า `Sec1` ก่อนเริ่มพัฒนา:**
+  - อ่าน `HANDOFF.md`, stash การแก้ไขค้างใน `handoff.md`/`memory.md` (ผล Deploy PR #19), ดึง `origin/main` แบบ fast-forward จาก `83f74ad` → `1e70195` (PR #20: `notification_formatting.py` + เอกสาร Cron อีเมล VPS), นำ stash กลับคืนโดยไม่ conflict และตรวจ `manage.py migrate --check` ผ่าน
+- **2. สรุปการเปลี่ยนแปลงทั้ง 3 เฟส (Zero-Regression / Additive Only):**
+  - **เฟส 1 (ข้อ 17.1 Strict Admin-Only Settings Visibility & `403`):**
+    - `apps/core/views.py`: เปลี่ยน `system_settings` สำหรับ non-admin จาก `redirect("dashboard")` (302) เป็น `HttpResponseForbidden` (`HTTP 403`) และส่ง `can_manage_users` เข้า context ของ `system_overview`
+    - `templates/core/system_overview.html`: ซ่อนลิงก์ `ดูการตั้งค่า →` (`/settings/system/`) จาก `AUDITOR`
+    - อัปเดต assertion ใน `apps/core/tests_web_configuration.py` และ `apps/accounts/tests_owasp_v218.py` ให้ตรวจ `403`
+  - **เฟส 2 (ข้อ 17.2 Windows-Aligned Event ID Taxonomy, Migration, Missing Events & Explorer):**
+    - สร้าง `apps/core/ciam_event_taxonomy.py` แปลง `(category, action, status)` → `(event_id, severity, action_type, event_category)` (`4624`–`5603`)
+    - เพิ่มฟิลด์ Additive ใน `TransactionLog` (`event_id`, `severity`, `ciam_shipped_at` + indexes) และ apply migration `apps/core/migrations/0035_transactionlog_v220_event_taxonomy.py`
+    - อัปเกรด `apps/core/audit.py` (`record_transaction_log`) ให้เติม `event_id`/`severity` อัตโนมัติและเรียก `schedule_log_shipping(...)` โดยคง signature เดิมครบ
+    - เติม Event ที่ขาดคู่ขนานกับ `AdminAuditLog` เดิม: `4625` (Local/AD Login Failed), `4634` (Manual Logout), `4719` (System/SMTP/Server Settings Changed), `4720`/`4722`/`4725`/`4726`/`4728`/`4738` (User CRUD & Role Change), `5602` (`claim_export`)
+    - เพิ่มส่วน **Security Audit Log Explorer** แยกใน `/settings/operations/` (`apps/core/views.py`, `templates/core/admin_operations.html`) พร้อมตัวกรอง `sec_q`/`sec_event_id`/`sec_category`/`sec_severity`, pagination แยก (`sec_page`), และ `<details>` ขยายดู JSON ที่ redact secrets แล้ว (คงตาราง `AdminAuditLog` เดิมไว้ครบ)
+  - **เฟส 3 (ข้อ 17.3–17.5 Log Shipper, Heartbeat `logs[]`, Handshake `2.20.0`, Tests & Docs):**
+    - สร้าง `apps/core/ciam_log_shipper.py`: `redact_sensitive_data()`, `build_ciam_ingest_event()` (`external_event_id = pettycash-tx-<pk>`), `ship_logs_batch()` (`POST /api/v1/logs/ingest`, `timeout=2.5s`, `allow_redirects=False`, SSRF guard, fail-silent), และ `schedule_log_shipping()` (`transaction.on_commit` + bounded worker pool; ปิดอัตโนมัติระหว่าง Django tests เว้นแต่ `CIAM_LOG_SHIPPING_ENABLED=True`)
+    - อัปเดต `apps/core/ciam_agent.py`: ปรับ `CIAM_FRAMEWORK_VERSION = "2.20.0"`, แนบรายการที่ `ciam_shipped_at IS NULL` (<= 100) ใน `logs[]` ของ Heartbeat และ mark shipped เมื่อ 200
+    - สร้างชุดทดสอบใหม่ `apps/accounts/tests_ciam_v220.py` (5 tests ใช้ `secrets.token_hex(...)` ไม่มี literal secret) และอัปเดตเวอร์ชันใน `tests_security_ciam.py`, `tests_owasp_v218.py`, `tests_blueprint.py`
+    - อัปเดต `docs/blueprint/01-architecture.md` ถึง `05-decisions-and-gotchas.md` (เพิ่ม `ADR-09`)
+- **3. ผลการทดสอบและตรวจสอบ (Windows / SQLite, `.venv\Scripts\python.exe`, Django `5.2.20`):**
+  - `.\.venv\Scripts\python.exe manage.py makemigrations core --name transactionlog_v220_event_taxonomy` & `manage.py migrate`: apply `core.0035_transactionlog_v220_event_taxonomy` สำเร็จ (`OK`)
+  - `.\.venv\Scripts\python.exe manage.py migrate --check`: ผ่าน (exit `0`)
+  - `.\.venv\Scripts\python.exe manage.py check`: ผ่าน (`System check identified no issues (0 silenced).`)
+  - `.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run`: ผ่าน (`No changes detected`)
+  - `.\.venv\Scripts\python.exe manage.py test apps.accounts.tests_ciam_v220 apps.accounts.tests_owasp_v218 apps.accounts.tests_security_ciam apps.core.tests_blueprint apps.core.tests_web_configuration -v 2`: รอบแรกผ่าน 106/107 (`342.858s`) โดย 1 error อยู่ใน fixture ใหม่ของ `tests_ciam_v220.py` (ไม่ได้ส่ง `password`/`work_location`/approver สำหรับ Role `REQUESTER`); แก้ test fixture แล้วรันซ้ำ `apps.accounts.tests_ciam_v220 -v 2` **ผ่าน 5/5 tests (`15.902s`)** (รวม **107/107 tests ผ่านครบ**)
+- **4. สถานะ Git:** ยังไม่ได้ `git commit` หรือ `git push` — รอผู้ใช้ตรวจสอบก่อนดำเนินการต่อ บน branch `Sec1` (เมื่อ Deploy ขึ้น VPS ต้องรัน `manage.py migrate` เพื่อ apply `core.0035_transactionlog_v220_event_taxonomy`)
+
 ## 16 ธันวาคม 2026 — หัวข้อข้อความ Telegram / LINE ตัวหนา และ Cron อีเมล VPS
 
 - อัปเดตช่วงบ่าย: ผู้ใช้กลับมาทำอีเมล VPS รัน `send_daily_pending_reminders --if-due` ได้ SUCCESS แล้วเพิ่ม root Cron ทุก 5 นาทีเรียกเฉพาะคำสั่งนี้ใน web container เดิม (รายละเอียด deploy/README.md); cron active และภาพเว็บแสดงตรวจล่าสุด 15:05:04 ส่งสำเร็จ 5 ไม่สำเร็จ 0 รอบถัดไป 17/12 08:00 ยังไม่ได้ยืนยันการส่งเช้าวันถัดไป ไม่เพิ่ม container/ไม่เปิดงาน auto-confirm หรือ cleanup
@@ -38,8 +66,12 @@
   - `.\.venv\Scripts\python.exe manage.py test apps.accounts.tests_security_ciam.IdleSessionTimeoutTests apps.accounts.tests_security_ciam.IdleTimeoutV217CoordinatedSsoTests -v 2`: ผ่านครบ **8/8 tests** (`9.926s`) — ครอบคลุม Idle Timeout Middleware, Keepalive, Local/Break-Glass Fallback, Idle Logout (`TO-01` + `full_logout=1`), Manual Logout ทั้ง Local (`/login/`), Direct SSO (`full_logout=1`), Portal SSO (`return_to_portal=1`), `prompt=login`, และ Dialog Attributes
   - `.\.venv\Scripts\python.exe manage.py test apps.accounts.tests_security_ciam.CentralIAMIntegrationTests apps.accounts.tests_security_ciam.ModeCDirectoryAgentTests apps.accounts.tests_owasp_v218 apps.core.tests_blueprint -v 2`: ผ่านครบ **32/32 tests** (`97.342s`)
   - `git diff --check`: ผ่าน (ไม่มี conflict marker หรือ trailing whitespace)
-- **4. สถานะ Git & PR:**
-  - Commit และ push ขึ้น branch `origin/Sec1` และเปิด Pull Request เข้า `main` ให้ผู้ใช้ตรวจสอบ (ยังไม่ Merge และยังไม่ Deploy)
+- **4. สถานะ Git, PR #19 และ Production Deploy:**
+  - Commit `fcb6436` บน `Sec1` และ Merge PR #19 (`https://github.com/ITWA-PCL/pettycash/pull/19`) เข้า `main` ที่ commit `83f74ad` แล้ว (ซิงก์ `Sec1` ให้ตรง `origin/main` ที่ `83f74ad` เรียบร้อย)
+  - `Security & Build Gatekeeper` (`Leaked Secret Scan`, `Dependency Vulnerability Scan`, `Django Tests & Container Build`) ผ่านครบทั้ง 3 ด่าน
+  - **Deploy (`Deploy Pettycash #18`):** รอบแรก (Attempt #1) ล้มเหลวที่ `ssh: connect to host ...: Connection timed out` (exit code `255` หลัง `-o ConnectTimeout=20`, โดยฝั่ง VPS SSH เข้าได้ปกติ) จากนั้น Re-run (Attempt #2) **ผ่านสำเร็จ (`37s`)** บน `83f74ad`: `No migrations to apply.`, `19 static files copied to '/app/staticfiles', 166 unmodified.`, `pettycash-web-1 Healthy`, `pettycash-gateway-1 Started`, พร้อมสำรองข้อมูลที่ `/var/www/Pettycash/backups/83f74adfe258ad0a41167f7b926b0f6283e77df8-20261214T181700Z`
+- **5. ก้าวต่อไป (Post-Deploy UAT):**
+  - ตรวจ Central IAM handshake `v2.19.0` (`/api/auth/sso/config/` / หน้า Central IAM Console) และทดสอบ Entry-Origin-Aware Manual Logout บน Production จริงทั้ง 3 กรณี (Local → `/login/`, Direct SSO → CIAM `full_logout=1` กลับ `/login/`, Portal SSO → CIAM `return_to_portal=1`) รวมถึง Idle Timeout Logout (`TO-01` + `prompt=login`)
 
 ## 14 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.18.0 (OWASP API Security Top 10 - 2023) ครบทั้ง 4 เฟส (Sec1)
 

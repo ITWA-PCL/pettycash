@@ -26,6 +26,54 @@
   </form>
   <div class="user-table-wrap"><table class="user-table"><thead><tr><th>วันเวลา</th><th>เหตุการณ์</th><th>รายการ</th><th>ผู้ดำเนินการ</th><th>รายละเอียด</th></tr></thead><tbody>{% for log in audit_logs %}<tr><td>{{ log.created_at|date:"d/m/Y H:i" }}</td><td><strong>{{ log.label }}</strong></td><td>{{ log.target|default:"-" }}</td><td>{{ log.actor.username|default:"ระบบ" }}</td><td>{{ log.detail|default:"-" }}</td></tr>{% empty %}<tr><td colspan="5" class="empty-table">ไม่พบประวัติที่ตรงกับเงื่อนไข</td></tr>{% endfor %}</tbody></table></div>{% include "components/table_pagination.html" %}
 </section>
+<section class="card user-list-card" id="security-audit-log">
+  <div class="status-overview-heading"><div><span class="eyebrow">SECURITY AUDIT TRAIL · v2.20.0</span><h2>Security Audit Log (Windows-Aligned Event IDs)</h2></div></div>
+  <form class="table-filters audit-filters" method="get" action="{% url 'admin_operations' %}#security-audit-log">
+    <div class="table-filter-field table-filter-search"><label>ค้นหา</label><input name="sec_q" value="{{ sec_query }}" placeholder="ข้อความ, Action, ผู้ดำเนินการ, IP"></div>
+    <div class="table-filter-field"><label>Event ID</label><select name="sec_event_id"><option value="">ทั้งหมด</option>{% for item in sec_event_choices %}<option value="{{ item.code }}"{% if sec_event_id == item.code %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select></div>
+    <div class="table-filter-field"><label>หมวดหมู่</label><select name="sec_category"><option value="">ทั้งหมด</option>{% for cat in sec_category_choices %}<option value="{{ cat }}"{% if sec_category == cat %} selected{% endif %}>{{ cat }}</option>{% endfor %}</select></div>
+    <div class="table-filter-field"><label>Severity</label><select name="sec_severity"><option value="">ทั้งหมด</option>{% for sev in sec_severity_choices %}<option value="{{ sev }}"{% if sec_severity == sev %} selected{% endif %}>{{ sev }}</option>{% endfor %}</select></div>
+    <div class="table-filter-actions"><button class="button button-primary" type="submit">กรอง Log</button><a class="button button-secondary" href="{% url 'admin_operations' %}#security-audit-log">ล้าง</a></div>
+  </form>
+  <div class="user-table-wrap">
+    <table class="user-table">
+      <thead><tr><th>วันเวลา</th><th>Event ID</th><th>Severity</th><th>หมวดหมู่</th><th>เหตุการณ์</th><th>ผู้ดำเนินการ</th><th>IP Address</th><th>CIAM Sync</th></tr></thead>
+      <tbody>
+        {% for entry in sec_logs %}
+          <tr>
+            <td>{{ entry.created_at|date:"d/m/Y H:i" }}</td>
+            <td><code>{{ entry.event_id }}</code><br><small>{{ entry.event_label }}</small></td>
+            <td><strong>{{ entry.severity }}</strong></td>
+            <td>{{ entry.category }}</td>
+            <td>
+              <strong>{{ entry.message }}</strong>
+              {% if entry.safe_details_pretty %}
+                <details style="margin-top:.35rem;">
+                  <summary style="cursor:pointer;font-size:.8rem;">ดูรายละเอียด (JSON)</summary>
+                  <pre style="max-width:420px;overflow:auto;font-size:.75rem;margin:.35rem 0 0;padding:.5rem;border-radius:6px;background:rgba(15,23,42,.06);">{{ entry.safe_details_pretty }}</pre>
+                </details>
+              {% endif %}
+            </td>
+            <td>{{ entry.triggered_by }}</td>
+            <td><code>{{ entry.ip_address }}</code></td>
+            <td>{% if entry.ciam_shipped_at %}ส่งแล้ว{% else %}รอส่ง{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8" class="empty-table">ไม่พบ Security Audit Log ที่ตรงกับเงื่อนไข</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if sec_page_obj.paginator.num_pages > 1 %}
+    <div class="sec-audit-pagination" style="display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap;margin-top:1rem;">
+      <span>หน้า {{ sec_page_obj.number }} จาก {{ sec_page_obj.paginator.num_pages }} ({{ sec_page_obj.paginator.count }} รายการ)</span>
+      <nav aria-label="Security audit pagination" style="display:flex;gap:.5rem;">
+        {% if sec_page_obj.has_previous %}<a class="button button-secondary button-compact" data-no-partial-navigation href="?{% if sec_query_params %}{{ sec_query_params }}&{% endif %}sec_page={{ sec_page_obj.previous_page_number }}#security-audit-log">← ก่อนหน้า</a>{% endif %}
+        {% if sec_page_obj.has_next %}<a class="button button-secondary button-compact" data-no-partial-navigation href="?{% if sec_query_params %}{{ sec_query_params }}&{% endif %}sec_page={{ sec_page_obj.next_page_number }}#security-audit-log">ถัดไป →</a>{% endif %}
+      </nav>
+    </div>
+  {% endif %}
+</section>
 <script>
   (() => {
     const close = (select) => { select.classList.remove('is-open'); select.querySelector('.audit-search-select-trigger').setAttribute('aria-expanded', 'false'); select.querySelector('.audit-search-select-panel').hidden = true; };

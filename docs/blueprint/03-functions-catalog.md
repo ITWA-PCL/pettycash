@@ -16,7 +16,7 @@
 | `POST /api/auth/session/keepalive/` (`session_keepalive_view`) | `apps/accounts/views.py` | Extends `last_activity_at` from warning modal; returns `401` + `X-Session-Expired` if expired |
 | `GET /auth/start/`, `/auth/sso/login/` | `apps/accounts/views.py` | RFC 9700 Seamless SSO Initiation Bounce & PKCE S256 redirect; forwards `prompt=login&reason=idle_timeout` when flagged |
 | `GET/POST /auth/sso/callback/`, `/auth/callback/` | `apps/accounts/views.py`, `ciam_sso.py` | Validates state, PKCE verifier, RS256 JWKS, binds `ciam_sub`, checks `is_active`, preserves return target, clears `sso_force_reauth_reason` |
-| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.19.0`) |
+| `GET /api/auth/sso/config/` (`sso_config_view`) | `apps/accounts/views.py` | Public SSO config & `framework_version` handshake (`2.20.0`) |
 | `POST /api/auth/sso/authorize-url/` | `apps/accounts/views.py` | Generates PKCE authorize URL (POST-only, validates `redirect_uri` host, scoped rate-limit, `no-store`); returns `503` if SSO disabled or Break-Glass active |
 | `build_ciam_idle_logout_url`, `build_ciam_manual_logout_url`, `build_sso_authorize_url` | `apps/accounts/ciam_sso.py` | Builds Coordinated/Entry-Origin-Aware CIAM `/api/v1/oauth/logout` URLs (`full_logout=1` / `return_to_portal=1`) and PKCE `/oauth/authorize` URL with `prompt=login` |
 | `POST /api/auth/sso/break-glass-toggle/` | `apps/accounts/views.py` | Admin-only toggle for Break-Glass mode, writes `TransactionLog` & Telegram alert |
@@ -31,7 +31,7 @@
 
 | Endpoint / Symbol | Module | Purpose & Business Rule |
 | :--- | :--- | :--- |
-| `GET/POST /settings/system/` (`system_settings`) | `apps/core/views.py` | Super Admin web settings UI (logs `UPDATE_SYSTEM_SETTINGS`, `CFG-01`, and `BG-01` + Telegram alert on Break-Glass toggle) |
+| `GET/POST /settings/system/` (`system_settings`) | `apps/core/views.py` | Super Admin-only web settings UI (returns `HTTP 403` for non-admin; logs `UPDATE_SYSTEM_SETTINGS`, `4719`, `CFG-01`, and `BG-01` + Telegram alert on Break-Glass toggle) |
 | `GET/PUT /api/settings/ciam-sso/` (`ciam_settings_api`) | `apps/core/views.py` | `401`/`403` JSON, `405` guard, masked secrets GET & dynamic PUT with SSRF validation and `no-store` |
 | `POST /api/settings/ciam-sso/test-connection/` | `apps/core/views.py` | Tests `.well-known/openid-configuration` & same-origin JWKS (`allow_redirects=False`, safe generic error, rate-limited) |
 | `validate_outbound_url`, `validate_outbound_host` | `apps/core/url_safety.py` | SSRF validator blocking Cloud Metadata (`169.254.0.0/16`, `metadata.google.internal`, `fd00:ec2::254`), embedded credentials, and private public URLs |
@@ -42,7 +42,9 @@
 | `GET /settings/system/blueprint/` (`system_blueprint_view`) | `apps/core/blueprint.py` | Admin-only System Blueprint viewer (TOC, search, Mermaid, Export `.md`, Print/PDF) |
 | `GET /api/v1/system/blueprint` (`system_blueprint_api`) | `apps/core/blueprint.py` | Admin-only JSON API returning `docs/blueprint/*.md` sections + logs `VIEW_SYSTEM_BLUEPRINT` |
 | `GET /api/v1/system/blueprint/export` (`system_blueprint_export_api`) | `apps/core/blueprint.py` | Admin-only `.md` bundle export + logs `EXPORT_SYSTEM_BLUEPRINT` |
-| `record_transaction_log(...)` | `apps/core/audit.py` | ISO 27001 audit log writer; enforces non-empty `ip_address` (`extract_client_ip` or `127.0.0.1 (SYSTEM)`) |
+| `record_transaction_log(...)` | `apps/core/audit.py` | ISO 27001 audit log writer; enforces non-empty `ip_address`, auto-resolves Windows-aligned `event_id`/`severity`, and schedules non-blocking CIAM log shipping |
+| `resolve_event_metadata(...)` | `apps/core/ciam_event_taxonomy.py` | Maps internal `(category, action, status)` events to Windows-aligned Event IDs (`4624`–`5603`) and severity |
+| `redact_sensitive_data`, `build_ciam_ingest_event`, `ship_logs_batch`, `schedule_log_shipping` | `apps/core/ciam_log_shipper.py` | Redacts secrets, ships up to 100 events via `POST /api/v1/logs/ingest` (`timeout=2.5s`, `allow_redirects=False`, non-blocking `transaction.on_commit`), marks `ciam_shipped_at` |
 | `telegram_connection` (`/profile/telegram/*`) | `apps/core/telegram_connection.py` | Async Telegram Start verification & dismissible login reminder banner |
 
 ## 3. Petty Cash Claims & Scheduled Commands (`apps/claims` & management commands)

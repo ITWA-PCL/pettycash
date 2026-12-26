@@ -1,7 +1,7 @@
 """
 ciam_agent.py — Reverse Heartbeat & Command Worker for Pettycash (Mode C)
 Organization: Window Asia Public Company Limited
-Complies with Central IAM v2.19.0 Section C, D, H & J (Entry-Origin-Aware Logout + OWASP API Security Top 10 - 2023)
+Complies with Central IAM v2.20.0 Section C, D, H, J & K (Admin-Only Settings, Windows-Aligned Event IDs & Log Ingestion)
 """
 import logging
 import time
@@ -20,7 +20,7 @@ from apps.core.system_settings import get_system_settings
 
 logger = logging.getLogger("ciam_spoke_agent")
 
-CIAM_FRAMEWORK_VERSION = "2.19.0"
+CIAM_FRAMEWORK_VERSION = "2.20.0"
 PROTECTED_ACCOUNTS = {"admin", "superadmin", "emergency_admin", "local_admin"}
 
 
@@ -247,12 +247,26 @@ def run_agent_cycle(is_full_sync: bool = False, previous_results: Optional[List]
         "command_results": previous_results or [],
     }
 
+    from apps.core.ciam_log_shipper import CIAM_LOG_BATCH_LIMIT, build_ciam_ingest_event
+    from apps.core.models import TransactionLog
+
+    unshipped_logs = list(
+        TransactionLog.objects.filter(ciam_shipped_at__isnull=True)
+        .order_by("created_at", "pk")[:CIAM_LOG_BATCH_LIMIT]
+    )
+    if unshipped_logs:
+        payload["logs"] = [build_ciam_ingest_event(tx) for tx in unshipped_logs]
+
     if is_full_sync:
         payload["accounts"] = fetch_local_accounts()
 
     try:
         res = requests.post(endpoint, json=payload, headers=headers, timeout=15, allow_redirects=False)
         if res.status_code == 200:
+            if unshipped_logs:
+                TransactionLog.objects.filter(pk__in=[tx.pk for tx in unshipped_logs]).update(
+                    ciam_shipped_at=timezone.now()
+                )
             data = res.json()
             assigned_map = {
                 (a.get("username") or "").strip().lower(): a

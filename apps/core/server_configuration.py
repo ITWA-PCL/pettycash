@@ -165,6 +165,16 @@ def server_configuration(request):
         if request.method == 'POST' and form.is_valid():
             form.save()
             log_event(request.user, 'UPDATE_SERVER_CONFIGURATION', 'Server configuration', 'บันทึกชุดค่ารอใช้งาน')
+            record_transaction_log(
+                category="system_setting",
+                action="update_server_configuration",
+                status="success",
+                message=f"ผู้ดูแล '{request.user.username}' บันทึกชุดค่าตั้งต้นเซิร์ฟเวอร์",
+                details={"target": "server_configuration"},
+                triggered_by=f"user:{request.user.username}",
+                request=request,
+                actor_username=request.user.username,
+            )
             messages.success(request, 'บันทึกชุดค่ารอใช้งานแล้ว ดาวน์โหลดให้ผู้ดูแล VPS นำไปใช้ได้')
             return redirect('server_configuration')
         response = render(request, 'core/server_configuration.html', {'form': form, 'saved': bool(configuration.server_configuration)})

@@ -243,11 +243,13 @@ class LineContact(models.Model):
 
 class TransactionLog(models.Model):
     """
-    ISO 27001 Security Audit Trail (v2.12.0 Section 2.2).
-    Standardized cross-application audit logging format.
+    ISO 27001 Security Audit Trail (v2.20.0 Section 2.2 & 17.2).
+    Standardized cross-application audit logging format with Windows-aligned Event IDs.
     """
-    category = models.CharField(max_length=50)  # 'ciam_sso', 'security_break_glass', 'system_setting', 'password_policy'
+    category = models.CharField(max_length=50)  # 'ciam_sso', 'security_break_glass', 'system_setting', 'password_policy', 'identity'
     action = models.CharField(max_length=100)
+    event_id = models.PositiveIntegerField(default=5603)
+    severity = models.CharField(max_length=16, default="INFO")
     status = models.CharField(max_length=20, default="success")  # 'success', 'failed', 'warning', 'info'
     ip_address = models.CharField(max_length=50, default="127.0.0.1 (SYSTEM)")
     message = models.CharField(max_length=500)
@@ -255,15 +257,24 @@ class TransactionLog(models.Model):
     records_count = models.IntegerField(default=0)
     duration_ms = models.IntegerField(default=0)
     triggered_by = models.CharField(max_length=100)
+    ciam_shipped_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ("-created_at",)
         indexes = [
             models.Index(fields=("category",), name="trans_log_cat_idx"),
+            models.Index(fields=("event_id",), name="trans_log_event_id_idx"),
+            models.Index(fields=("severity",), name="trans_log_severity_idx"),
+            models.Index(fields=("ciam_shipped_at",), name="trans_log_shipped_idx"),
             models.Index(fields=("ip_address",), name="idx_trans_logs_ip"),
             models.Index(fields=("-created_at",), name="trans_log_created_idx"),
         ]
 
+    @property
+    def event_label(self) -> str:
+        from .ciam_event_taxonomy import EVENT_ID_LABELS
+        return EVENT_ID_LABELS.get(self.event_id, "เหตุการณ์ระบบ")
+
     def __str__(self):
-        return f"[{self.category}] {self.action} ({self.status}) - {self.triggered_by}"
+        return f"[{self.event_id}/{self.severity}] [{self.category}] {self.action} ({self.status}) - {self.triggered_by}"

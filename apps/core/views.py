@@ -349,7 +349,7 @@ def notification_feed(request):
 @login_required
 def system_settings(request):
     if not can_manage_users(request.user):
-        return redirect("dashboard")
+        return HttpResponseForbidden("สำหรับผู้ดูแลระบบเท่านั้น")
     config_instance = get_system_settings()
     prev_break_glass = bool(config_instance.ciam_break_glass_active)
     form = SystemSettingsForm(request.POST or None, instance=config_instance)
@@ -357,6 +357,7 @@ def system_settings(request):
         saved_config = form.save()
         AdminAuditLog.objects.create(actor=request.user, action="UPDATE_SYSTEM_SETTINGS", target="System settings")
         changed_ciam = [field for field in form.changed_data if field.startswith("ciam_")]
+        other_changed = [field for field in form.changed_data if not field.startswith("ciam_")]
         if changed_ciam:
             from .audit import record_transaction_log
             record_transaction_log(
@@ -367,6 +368,19 @@ def system_settings(request):
                 details={"changed_fields": changed_ciam, "source": "web_settings"},
                 triggered_by=f"user:{request.user.username}",
                 request=request,
+                actor_username=request.user.username,
+            )
+        if other_changed:
+            from .audit import record_transaction_log
+            record_transaction_log(
+                category="system_setting",
+                action="update_system_settings",
+                status="success",
+                message="แก้ไขการตั้งค่าระบบ",
+                details={"changed_fields": other_changed, "source": "web_settings"},
+                triggered_by=f"user:{request.user.username}",
+                request=request,
+                actor_username=request.user.username,
             )
         new_break_glass = bool(saved_config.ciam_break_glass_active)
         if new_break_glass != prev_break_glass:
@@ -526,6 +540,7 @@ def system_overview(request):
     except Exception:
         database_ok = False
     return render(request, "core/system_overview.html", {
+        "can_manage_users": can_manage_users(request.user),
         "date_from": date_from.strftime('%d/%m/%Y'), "date_to": date_to.strftime('%d/%m/%Y'), "selected_requester": selected_requester, "selected_status": selected_status,
         "requesters": User.objects.filter(claim_requests__isnull=False).distinct().order_by("first_name", "last_name", "username"), "statuses": [(code, label) for code, label, _ in MONITOR_STATUS_META],
         "claim_count": claim_count, "requested_total": requested_total, "actual_total": actual_total, "completed_count": completed_count, "completion_rate": completion_rate,
@@ -634,7 +649,67 @@ def admin_operations(request):
     audit_logs, page_obj, page_size, query_params = paginate(request, audit_logs)
     action_codes = AdminAuditLog.objects.order_by("action").values_list("action", flat=True).distinct()
     audit_actions = [{"code": action, "label": AUDIT_ACTION_LABELS.get(action, action.replace("_", " ").title())} for action in action_codes]
-    return render(request, "core/admin_operations.html", {"database_ok": database_ok, "configuration": configuration, "audit_logs": audit_logs, "users": [], "claims": [], "incomplete_users": incomplete_users, "test_result": test_result, "is_read_only_auditor": is_read_only_auditor, "audit_query": audit_query, "audit_action": audit_action, "audit_actor": audit_actor, "audit_date_from": audit_date_from, "audit_date_to": audit_date_to, "audit_actions": audit_actions, "audit_actors": User.objects.filter(adminauditlog__isnull=False).distinct().order_by("username"), "page_obj": page_obj, "page_size": page_size, "query_params": query_params})
+
+    from django.core.paginator import Paginator
+    import json as _json
+    from .ciam_event_taxonomy import EVENT_ID_LABELS, SEVERITY_CHOICES
+    from .ciam_log_shipper import redact_sensitive_data
+    from .models import TransactionLog
+
+    sec_logs = TransactionLog.objects.all()
+    sec_query = request.GET.get("sec_q", "").strip()
+    sec_event_id = request.GET.get("sec_event_id", "").strip()
+    sec_category = request.GET.get("sec_category", "").strip()
+    sec_severity = request.GET.get("sec_severity", "").strip().upper()
+    if sec_query:
+        sec_logs = sec_logs.filter(
+            Q(message__icontains=sec_query)
+            | Q(action__icontains=sec_query)
+            | Q(triggered_by__icontains=sec_query)
+            | Q(ip_address__icontains=sec_query)
+        )
+    if sec_event_id.isdigit():
+        sec_logs = sec_logs.filter(event_id=int(sec_event_id))
+    else:
+        sec_event_id = ""
+    if sec_category:
+        sec_logs = sec_logs.filter(category=sec_category)
+    if sec_severity in SEVERITY_CHOICES:
+        sec_logs = sec_logs.filter(severity=sec_severity)
+    else:
+        sec_severity = ""
+
+    sec_paginator = Paginator(sec_logs, 20)
+    sec_page_obj = sec_paginator.get_page(request.GET.get("sec_page") or 1)
+    sec_items = []
+    for entry in sec_page_obj.object_list:
+        safe_details = ""
+        if entry.details:
+            try:
+                parsed = _json.loads(entry.details)
+                safe_details = _json.dumps(redact_sensitive_data(parsed), ensure_ascii=False, indent=2)
+            except (ValueError, TypeError):
+                safe_details = str(entry.details)
+        entry.safe_details_pretty = safe_details
+        sec_items.append(entry)
+
+    sec_event_choices = [{"code": str(code), "label": f"{code} — {label}"} for code, label in sorted(EVENT_ID_LABELS.items())]
+    sec_category_choices = list(TransactionLog.objects.order_by("category").values_list("category", flat=True).distinct())
+    sec_query_params = request.GET.copy()
+    sec_query_params.pop("sec_page", None)
+
+    return render(request, "core/admin_operations.html", {
+        "database_ok": database_ok, "configuration": configuration, "audit_logs": audit_logs, "users": [], "claims": [],
+        "incomplete_users": incomplete_users, "test_result": test_result, "is_read_only_auditor": is_read_only_auditor,
+        "audit_query": audit_query, "audit_action": audit_action, "audit_actor": audit_actor,
+        "audit_date_from": audit_date_from, "audit_date_to": audit_date_to, "audit_actions": audit_actions,
+        "audit_actors": User.objects.filter(adminauditlog__isnull=False).distinct().order_by("username"),
+        "page_obj": page_obj, "page_size": page_size, "query_params": query_params,
+        "sec_logs": sec_items, "sec_page_obj": sec_page_obj, "sec_query_params": sec_query_params.urlencode(),
+        "sec_query": sec_query, "sec_event_id": sec_event_id, "sec_category": sec_category, "sec_severity": sec_severity,
+        "sec_event_choices": sec_event_choices, "sec_category_choices": sec_category_choices,
+        "sec_severity_choices": SEVERITY_CHOICES,
+    })
 
 
 def ciam_settings_api(request):

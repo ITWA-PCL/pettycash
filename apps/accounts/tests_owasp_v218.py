@@ -297,7 +297,7 @@ class OwaspApiSecurityV218Tests(TestCase):
 
         # Forbidden write/admin endpoints
         self.assertEqual(self.client.post(reverse("admin_operations"), {"action": "database"}).status_code, 403)
-        self.assertRedirects(self.client.get(reverse("system_settings")), reverse("dashboard"))
+        self.assertEqual(self.client.get(reverse("system_settings")).status_code, 403)
         self.assertEqual(self.client.get(reverse("ciam_settings_api")).status_code, 403)
         self.assertEqual(self.client.post(reverse("sso_break_glass_toggle")).status_code, 403)
         self.assertEqual(self.client.get(reverse("email_settings")).status_code, 403)
@@ -450,11 +450,11 @@ class OwaspApiSecurityV218Tests(TestCase):
 
     # --- API9 & API10: Handshake, Inventory & allow_redirects=False ---
     def test_api9_and_api10_handshake_inventory_and_no_redirects(self):
-        self.assertEqual(self.client.get(reverse("sso_config")).json()["framework_version"], "2.19.0")
+        self.assertEqual(self.client.get(reverse("sso_config")).json()["framework_version"], "2.20.0")
         doc_path = Path(settings.BASE_DIR) / "docs" / "blueprint" / "04-data-and-api.md"
         doc_text = doc_path.read_text(encoding="utf-8")
         self.assertIn("ACTIVE", doc_text)
-        self.assertIn("2.19.0", doc_text)
+        self.assertIn("2.20.0", doc_text)
         self.assertIn(AUDITOR, doc_text)
 
         self.client.force_login(self.admin)

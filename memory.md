@@ -1,5 +1,14 @@
 # บันทึกโครงการ: Petty Cash
 
+## 26 ธันวาคม 2026 — อัปเกรด Central IAM Standard v2.20.0 (หมวด K ข้อ 17) บน Sec1
+
+- ซิงก์ `origin/main` ถึง `1e70195` (PR #20) เข้า `Sec1` แล้ว (รักษาบันทึก Deploy PR #19 ใน `handoff.md`/`memory.md` ครบ)
+- ดำเนินการครบทั้ง 3 เฟสแบบ Additive ไม่กระทบ logic เบิกจ่าย/สายอนุมัติ/LINE/Telegram/SMTP:
+  1. **17.1 Strict Admin-Only Settings:** `/settings/system/` ตอบ `HTTP 403` สำหรับ non-admin และซ่อนลิงก์ตั้งค่าบน `system_overview.html` จาก `AUDITOR`
+  2. **17.2 Windows-Aligned Event IDs & Explorer:** สร้าง `apps/core/ciam_event_taxonomy.py`, ขยาย `TransactionLog` (`event_id`, `severity`, `ciam_shipped_at` + migration `core.0035_transactionlog_v220_event_taxonomy`), เติม Event ที่ขาด (`4625`, `4634`, `4719`, `4720–4738`, `5602`) และเพิ่มตาราง Security Audit Log Explorer แบบขยายดู JSON (redacted) ใน `/settings/operations/`
+  3. **17.3–17.5 Log Ingestion & Handshake `2.20.0`:** สร้าง `apps/core/ciam_log_shipper.py` (Non-blocking `transaction.on_commit`, redaction, `timeout=2.5s`, `allow_redirects=False`, SSRF guard, auto-disable ระหว่าง tests), แนบ `logs[]` (`<= 100`) ใน `ciam_agent.run_agent_cycle()`, อัปเกรด `CIAM_FRAMEWORK_VERSION = "2.20.0"`, อัปเดต `docs/blueprint/01`–`05` (`ADR-09`) และเพิ่ม `apps/accounts/tests_ciam_v220.py`
+- ผลตรวจในเครื่อง (Windows / SQLite): `migrate`/`migrate --check`/`check`/`makemigrations --check --dry-run` ผ่านครบ; `tests_owasp_v218` + `tests_security_ciam` + `tests_blueprint` + `tests_web_configuration` ผ่านครบ 102/102 และหลังแก้ fixture ของ `tests_ciam_v220` ผ่าน 5/5 (รวม **107/107 tests ผ่าน**) — ยังไม่ commit/push รอผู้ใช้ตรวจสอบ
+
 ## 16 ธันวาคม 2026 — งานค้างในเครื่อง
 
 - อัปเดตล่าสุด: อีเมล VPS ใช้ได้ ผู้ใช้ตั้ง root Cron ทุก 5 นาทีเรียก `send_daily_pending_reminders --if-due` ผ่าน web container เดิมแล้ว cron active/heartbeat 15:05:04 ส่งสำเร็จ 5 ล้มเหลว 0 รอบถัดไป 17/12 08:00 ไม่เพิ่ม container หรือเปิด scheduler งานอื่น วิธีอยู่ deploy/README.md; รอพิสูจน์ส่งเช้าวันถัดไป ผู้ใช้อนุญาต push formatter/เอกสารวันนี้แล้ว ไม่ได้อนุญาต merge/deploy
@@ -18,7 +27,8 @@
 - เก็บงาน `v2.19.0` ไว้ใน stash ชั่วคราว ซิงก์ `origin/main` (`81d4570`, PR #18) เข้า `Sec1` แบบ fast-forward และนำงาน `v2.19.0` กลับคืนโดยไม่ทับงานจาก PR #18 (ไม่มี migration ใหม่):
   1. **Entry-Origin-Aware Manual Logout (`v2.19.0`):** เพิ่ม `build_ciam_manual_logout_url()` ใน `apps/accounts/ciam_sso.py` และบันทึก `sso_launch_origin` (`"direct"` / `"portal"`) ใน `login_view`, `sso_login_redirect`, `sso_start_view` และ `exchange_code_and_login`; ปรับ `logout_view` ให้ Local -> `/login/`, Direct SSO -> CIAM `full_logout=1`, Portal SSO -> CIAM `return_to_portal=1` (คง Coordinated Idle Logout เดิม)
   2. **Handshake & Blueprint (`v2.19.0`):** ปรับ `CIAM_FRAMEWORK_VERSION = "2.19.0"` (`apps/core/ciam_agent.py`), อัปเดต `docs/blueprint/01`, `03`, `04`, `05` (`ADR-08`), `tests_security_ciam.py`, `tests_owasp_v218.py`, `tests_blueprint.py`
-- ผลตรวจในเครื่อง (Windows / SQLite, `.venv\Scripts\python.exe`, Django `5.2.20`): `manage.py migrate --check` ผ่าน, `manage.py check` (`0 issues`), `manage.py makemigrations --check --dry-run` (`No changes detected`), `manage.py test apps.accounts.tests_security_ciam.IdleSessionTimeoutTests apps.accounts.tests_security_ciam.IdleTimeoutV217CoordinatedSsoTests -v 2` ผ่าน **8/8** (`9.926s`), `manage.py test apps.accounts.tests_security_ciam.CentralIAMIntegrationTests apps.accounts.tests_security_ciam.ModeCDirectoryAgentTests apps.accounts.tests_owasp_v218 apps.core.tests_blueprint -v 2` ผ่าน **32/32** (`97.342s`), `git diff --check` ผ่าน — พร้อม commit/push ขึ้น `origin/Sec1` และเปิด PR เข้า `main` (ยังไม่ Merge/Deploy)
+- ผลตรวจในเครื่อง (Windows / SQLite, `.venv\Scripts\python.exe`, Django `5.2.20`): `manage.py migrate --check` ผ่าน, `manage.py check` (`0 issues`), `manage.py makemigrations --check --dry-run` (`No changes detected`), `manage.py test apps.accounts.tests_security_ciam.IdleSessionTimeoutTests apps.accounts.tests_security_ciam.IdleTimeoutV217CoordinatedSsoTests -v 2` ผ่าน **8/8** (`9.926s`), `manage.py test apps.accounts.tests_security_ciam.CentralIAMIntegrationTests apps.accounts.tests_security_ciam.ModeCDirectoryAgentTests apps.accounts.tests_owasp_v218 apps.core.tests_blueprint -v 2` ผ่าน **32/32** (`97.342s`), `git diff --check` ผ่าน
+- สถานะ PR & Deploy: PR #19 (`Sec1` → `main`) ถูก Merge ที่ `83f74ad` (ซิงก์ `Sec1` ตาม `origin/main` แล้ว); `Deploy Pettycash #18` Attempt #1 ติด SSH `Connection timed out` (exit `255` ชั่วคราว), Attempt #2 **ผ่านสำเร็จ (`37s`)** (`No migrations to apply.`, `19 static files copied`, `pettycash-web-1 Healthy`, `pettycash-gateway-1 Started`, backup `/var/www/Pettycash/backups/83f74adfe258ad0a41167f7b926b0f6283e77df8-20261214T181700Z`) — รอตรวจ UAT Handshake `v2.19.0` และ Entry-Origin-Aware Manual Logout บน Production
 
 ## 14 ธันวาคม 2026 — อัปเกรดระบบรองรับ Central IAM Standard v2.18.0 (OWASP API Security Top 10 - 2023) ครบทั้ง 4 เฟส (Sec1)
 
