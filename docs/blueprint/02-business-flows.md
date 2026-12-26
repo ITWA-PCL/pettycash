@@ -109,3 +109,16 @@ flowchart TD
     Guard -->|"Metadata / Cross-Origin JWKS / Open Redirect"| E400["400 Reject / Safe Dashboard Fallback"]
     Guard -->|"Outbound HTTP"| Out["allow_redirects=False + Explicit Timeout"]
 ```
+
+## 7. Centralized Spoke Log Ingestion & Windows-Aligned Event Taxonomy (`v2.20.0`)
+
+```mermaid
+flowchart LR
+    Action["Auth / Identity / Settings / Break-Glass / Export"] --> Audit["record_transaction_log()"]
+    Audit --> Tax["ciam_event_taxonomy.resolve_event_metadata()"]
+    Tax --> DB[("TransactionLog (event_id, severity, ciam_shipped_at)")]
+    DB -->|"transaction.on_commit (non-blocking worker)"| Ship["ciam_log_shipper.ship_logs_batch() (Redacted JSON, timeout=2.5s)"]
+    Ship -->|"POST /api/v1/logs/ingest"| CIAM["Central IAM SIEM Hub"]
+    DB -->|"Fallback if ciam_shipped_at IS NULL (<=100)"| Agent["ciam_agent.run_agent_cycle() logs[]"]
+    Agent -->|"POST /api/v1/agent/heartbeat"| CIAM
+```

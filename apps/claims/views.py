@@ -30,7 +30,7 @@ from .models import (
 from apps.accounts.roles import ACCOUNTANT, SUPER_ADMIN
 from apps.core.integrations import public_base_url, telegram_secret
 from apps.core.models import Budget, Notification, TelegramWebhookCheck
-from apps.core.audit import log_event
+from apps.core.audit import log_event, record_transaction_log
 from apps.core.pagination import paginate
 from apps.core.system_settings import get_system_settings
 from apps.core.dates import display_date, parse_user_date
@@ -953,6 +953,17 @@ def claim_export(request):
     response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     response["Content-Disposition"] = f'attachment; filename="petty-cash-claims-{timezone.localdate():%Y%m%d}.xlsx"'
     log_event(request.user, "EXPORT_CLAIMS", "รายการคำขอเบิก")
+    record_transaction_log(
+        category="data_export",
+        action="export_claims",
+        status="info",
+        message=f"ส่งออกรายการคำขอเบิกเป็น Excel ({len(claims)} รายการ)",
+        details={"records_count": len(claims)},
+        records_count=len(claims),
+        triggered_by=f"user:{request.user.username}",
+        request=request,
+        actor_username=request.user.username,
+    )
     return response
 
 

@@ -124,7 +124,7 @@ class WebConfigurationTests(TestCase):
         user.save()
         self.client.force_login(user)
         self.assertEqual(self.client.post(reverse('configure_telegram_webhook')).status_code, 403)
-        self.assertRedirects(self.client.post(reverse('system_settings'), self.data(telegram_bot_token='123:Blocked')), reverse('dashboard'))
+        self.assertEqual(self.client.post(reverse('system_settings'), self.data(telegram_bot_token='123:Blocked')).status_code, 403)
         self.config.refresh_from_db()
         self.assertEqual(self.config.telegram_bot_token, '')
         post.assert_not_called()
